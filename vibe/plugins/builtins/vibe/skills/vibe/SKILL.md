@@ -71,11 +71,18 @@ When in a trusted folder, Vibe also looks for project-local configuration:
 - `.vibe/prompts/` - Project-specific prompts
 - `.agents/skills/` - Standard agent skills directory
 
-Custom Python tools are no longer supported: Vibe does not load the `.py` files
+Python extensions live in `~/.vibe/extensions/`: `<name>.py`, or a folder with an
+`__init__.py`, with a function `extension(vibe)`. One can edit what the model is
+sent, take part in tool calls, add tools and slash commands, and save state. It
+runs inside Vibe with all its rights, so only the user's own folder is read, never
+a project's. Restart Vibe after a change; one that does not load is reported as a
+config issue. `docs/extensions.md` in the Vibe repository has the contract.
+
+The former custom Python tools are no longer supported: Vibe does not load the `.py` files
 in `~/.vibe/tools/` or `.vibe/tools/`, and reports each one as a config issue.
 At startup Vibe also removes the former `tool_paths` setting from
-`config.toml`; the folders it listed stay on disk. Recommend skills for new
-extensions. When a user asks for migration help, inspect the custom tool's
+`config.toml`; the folders it listed stay on disk. Recommend a skill, or a
+Python extension when it needs code. When a user asks for migration help, inspect the custom tool's
 behavior and replace it with an equivalent skill.
 
 ### AGENTS.md Discovery

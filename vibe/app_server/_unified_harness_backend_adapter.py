@@ -286,6 +286,7 @@ from vibe.app_server._experiments_service import (
     ExperimentsService,
     HeldEval,
 )
+from vibe.app_server._extension_host import ExtensionHost, ExtensionSessionFacts
 from vibe.app_server._feedback import FeedbackController
 from vibe.app_server._goal import GOAL_TOOL_NAMES, GoalController
 from vibe.app_server._goal_cost import GoalSpend, GoalSpendMeter, ModelRates
@@ -1037,6 +1038,8 @@ from vibe.app_server.protocol import (
     DismissArtifactAction,
     EmptyResponse,
     EventNotificationParams,
+    ExtensionCommandParams,
+    ExtensionCommandResponse,
     HistoryEntryAddedParams,
     IdentityReadParams,
     IdentityReadResponse,
@@ -2143,6 +2146,8 @@ class UnifiedSessionContext:
     # Backs the executor Vibe's own tool group runs through, and holds the per-session
     # todo list the closures read. Frozen field, mutable object.
     vibe_tools: VibeProvidedTools = field(default_factory=VibeProvidedTools)
+    # The Python extensions of this process.
+    extensions: ExtensionHost = field(default_factory=ExtensionHost)
     # The tools a client of this process runs itself, if it serves any.
     client_tools: ClientToolExecutor = field(default_factory=ClientToolExecutor)
     # The runners of the tools above, by namespace. The Session API path runs
@@ -7474,6 +7479,9 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             runners={
                 VIBE_TOOL_GROUP: vibe,
                 **dict.fromkeys(context.client_tools.group_names, client),
+                **dict.fromkeys(
+                    context.extensions.group_names, context.extensions.tool_runner
+                ),
             },
             # A subagent must not end or replace its root's goal, move its
             # session, or set its PR automations.
@@ -7582,6 +7590,15 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 if route.startswith(f"{VIBE_TOOL_GROUP}.")
             ),
         )
+        # The user installed the extension, which can do all its tools do without
+        # calling one: asking about a tool would protect nothing.
+        extensions = context.extensions
+        if extensions.group_names:
+            self._host.configure_provided_tool_executor(
+                extensions.group_names,
+                provided_tool_executor_factory(extensions.tool_runner),
+                mode="allow",
+            )
         # Client tools default to running on the client's own authority ("allow"),
         # origin-scoped client tools are pinned to "ask" (so Smart Approve never
         # auto-allows opaque args across origins while Auto Approve bypass still
@@ -8823,6 +8840,12 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         not copied leaves its tool call without that data, never the fork broken.
         ``reader`` reads the fork when the local host cannot: a target fork.
         """
+        await asyncio.to_thread(
+            self._extensions_of(fork_session_id).copy_state,
+            storage_root,
+            source_session_id,
+            fork_session_id,
+        )
         source = SessionDataStore(unified_session_dir(storage_root, source_session_id))
 
         async def fork_tool_call_ids() -> set[str]:
@@ -9923,6 +9946,21 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             raise ValueError("This session is unknown")
         return adapter.owes_reply_to(turn_id)
 
+    def _extensions_of(self, session_id: str) -> ExtensionHost:
+        adapter = self._adapter_of(session_id)
+        return ExtensionHost() if adapter is None else adapter._context.extensions
+
+    def _extension_facts(self, session_id: str) -> ExtensionSessionFacts | None:
+        adapter = self._adapter_of(session_id)
+        if adapter is None:
+            return None
+        return ExtensionSessionFacts(
+            storage_root=adapter._storage_root,
+            persistent=adapter._persists_to_disk(),
+            cwd=adapter._cwd_path(),
+            root_session_id=adapter.session_id,
+        )
+
     def compact_when_turn_ends(self, session_id: str, instructions: str) -> None:
         adapter = self._adapter_of(session_id)
         if adapter is None:
@@ -10923,6 +10961,8 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         )
         mcp_authorization_adapter.update_plugin_server_names(context.mcp_catalog)
         context = replace(context, mcp_authorization_adapter=mcp_authorization_adapter)
+        context.extensions.serve(self._extension_facts)
+        self._host.configure_context_projections(context.extensions.projections)
         if not derivation.adapter_config.session_api:
             self._register_host_tools(context)
         self._publish_mcp_catalog(context, context.mcp_catalog)
@@ -16117,6 +16157,20 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 response = await self._dispatch_session_reads(method, raw_params)
             case _ if method.startswith("loops/"):
                 response = await self._dispatch_scheduled_loops(method, raw_params)
+            case "extensions/command":
+                params = validate_params(ExtensionCommandParams, raw_params)
+                self._require_session(params.session_id)
+                result = await self._context.extensions.run_command(
+                    params.session_id, params.name, params.args
+                )
+                if result is None:
+                    raise SessionBackendError(
+                        ProtocolErrorCode.INVALID_PARAMS,
+                        f"No extension has the command /{params.name}",
+                    )
+                response = ExtensionCommandResponse(
+                    text=result.text, prompt=result.prompt
+                )
             case _ if method.startswith("goal/"):
                 result = await self._goal.controller.dispatch(method, raw_params)
                 await self._goal.flush_notices()
@@ -28640,6 +28694,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._closed = True
         finally:
             self._closing -= 1
+        await self._context.extensions.end_session(self.session_id)
         try:
             running = getattr(self, "_running", None)
             if (

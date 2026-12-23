@@ -250,6 +250,7 @@ fn apply_ready(
     // Snapshot the usage baseline once the session attaches.
     app.session.usage_baseline = Some(session_exit::current_usage(app));
     app.completion.skills = startup::read_skills(&runtime);
+    app.extension_commands = crate::commands::extension::read(&runtime);
     app.voice.mode_enabled = config.voice_mode_enabled;
     app.voice.transcription = config.transcription;
     crate::narrator_manager::apply_runtime(app, &runtime);
@@ -410,6 +411,7 @@ pub fn apply_runtime_value(app: &mut App, runtime: &Value) {
         turn_summary::cancel(app);
     }
     app.completion.skills = startup_cache::read_skills(runtime);
+    app.extension_commands = crate::commands::extension::read(runtime);
     model_picker::apply_runtime(app, runtime);
     crate::thinking_picker::apply_runtime(app, runtime);
     agents::apply_runtime(app, runtime);

@@ -142,6 +142,13 @@ pub(crate) struct ContextSettings {
     /// prompt.
     #[serde(default, skip_serializing_if = "CatalogPlacement::is_system_prompt")]
     pub catalogs: CatalogPlacement,
+    /// Whether the Runtime may send the agent model less than the context: a
+    /// projection replaces parts of the request, and the history keeps them.
+    /// The context's bytes then say little about the request, so the
+    /// compaction check goes by the size the provider reports. Absent means
+    /// every request is the context.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requests_projected: bool,
 }
 
 impl ContextSettings {

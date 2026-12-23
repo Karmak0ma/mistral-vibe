@@ -85,6 +85,7 @@ from vibe.app_server._credential_selection import (
     DesktopCredentialUnavailable,
     _uses_extension_oidc,
 )
+from vibe.app_server._extension_host import ExtensionHost, load_extensions
 from vibe.app_server._hook_matcher import count_scoped_post_agent_matches
 from vibe.app_server._hook_process import HookProcess
 from vibe.app_server._host import HostRequestHandler
@@ -179,6 +180,7 @@ from vibe.app_server.models import (
 from vibe.app_server.protocol import (
     ClientCapabilities,
     ClientInfo,
+    CommandView,
     RuntimeSnapshot,
     SessionMCPHttpServer,
     SessionMCPServer,
@@ -233,7 +235,7 @@ from vibe.core.llm.utility_completion import (
     select_utility_model,
 )
 from vibe.core.llm.utility_credentials import UtilityCredentials
-from vibe.core.paths import GLOBAL_ENV_FILE
+from vibe.core.paths import GLOBAL_ENV_FILE, VIBE_HOME
 from vibe.core.platform_auth import (
     ApiKeyPlatformCredentialProvider,
     CachedPrincipal,
@@ -258,6 +260,7 @@ from vibe.core.tools.models import ToolPermission
 from vibe.core.tools.permissions import PermissionStore
 from vibe.core.utils.matching import name_matches, non_blank_patterns
 from vibe.core.utils.shell import VIBE_SESSION_ENV
+from vibe.extensions import Command
 from vibe.observability.logging import logger
 from vibe.utils import AgentEntrypoint
 from vibe.utils.api_keys import (
@@ -1690,6 +1693,11 @@ class HarnessProcess:
         # every session of this process: a Host-global builtin pre_agent hook
         # hands it over.
         self.session_start_contexts = SessionStartContexts()
+        # Loaded once: a changed extension file needs a restart.
+        loaded, self.extension_issues = load_extensions(
+            VIBE_HOME.path / "extensions", VIBE_HOME.path / "extension-data"
+        )
+        self.extensions = ExtensionHost(loaded)
         self.mcp_authentication = services.mcp_authentication
         self.mcp_catalog = MCPCatalogService(
             self.mcp_authentication,
@@ -1730,20 +1738,24 @@ class HarnessProcess:
             # handler map, or it surfaces public hook-run notices. The
             # matching binding is merged into every session's compiled
             # hooks at context build (see merge_agents_md_hook).
+            from mistralai_vibe_local_harness.vibe._local_actions import (
+                merge_hook_handlers,
+            )
             from vibe.app_server._agents_md_hooks import agents_md_hook_handlers
 
             try:
                 builtin_hooks = agents_md_hook_handlers(self.harness_files)
+                builtin_hooks = replace(
+                    builtin_hooks,
+                    pre_agent_turn={
+                        **builtin_hooks.pre_agent_turn,
+                        SESSION_START_CONTEXT_BINDING_ID: session_start_context_handler(
+                            self.session_start_contexts
+                        ),
+                    },
+                )
                 cast(Any, candidate).configure_hook_handlers(
-                    replace(
-                        builtin_hooks,
-                        pre_agent_turn={
-                            **builtin_hooks.pre_agent_turn,
-                            SESSION_START_CONTEXT_BINDING_ID: session_start_context_handler(
-                                self.session_start_contexts
-                            ),
-                        },
-                    )
+                    merge_hook_handlers(builtin_hooks, self.extensions.hook_handlers())
                 )
             except Exception as exc:
                 raise runtime_startup_error(
@@ -2652,6 +2664,7 @@ class HarnessProcess:
                     output_room=output_room(
                         facts.agent.context_window, facts.agent.compaction_threshold
                     ),
+                    context_window=facts.agent.context_window,
                     reasoning=facts.agent_reasoning,
                     picks_own_sampling=facts.agent_picks_own_sampling,
                     pricing=completion_pricing(model),
@@ -3081,7 +3094,7 @@ class HarnessProcess:
         ) -> list[RustToolGroupDefinition]:
             if not caps.declared_tool_groups:
                 return []
-            return vibe_tool_groups(
+            own = vibe_tool_groups(
                 available_tools,
                 enabled_tools=config.enabled_tools,
                 disabled_tools=config.disabled_tools,
@@ -3133,6 +3146,7 @@ class HarnessProcess:
                     connectors_capable=caps.connectors,
                 ),
             )
+            return [*own, *self.extensions.tool_groups()]
 
         def derive_config(  # noqa: PLR0914, PLR0915 - one cohesive config derivation
             config: VibeConfigSchema,
@@ -3369,6 +3383,7 @@ class HarnessProcess:
                 runtime=build_unified_runtime_snapshot(
                     orchestrator,
                     agent_view,
+                    extension_commands=self.extensions.commands,
                     issues=[
                         *plugin_issues(session_plugins),
                         *skill_issues,
@@ -3386,6 +3401,7 @@ class HarnessProcess:
                             else ()
                         ),
                         *_managed_config_issues(orchestrator),
+                        *self.extension_issues,
                         *plugin_hook_issues,
                         *(
                             unoffered_tools_issues(
@@ -3497,6 +3513,7 @@ class HarnessProcess:
                                     model_facts.agent, model_facts.compaction
                                 )
                             ),
+                            requests_projected=self.extensions.edits_context,
                         ),
                         tools=RustToolSettings(
                             # The local Runtime answers `self.wait` from committed
@@ -3582,6 +3599,7 @@ class HarnessProcess:
                             model_facts.agent.context_window,
                             model_facts.agent.compaction_threshold,
                         ),
+                        context_window=model_facts.agent.context_window,
                         reasoning=model_facts.agent_reasoning,
                         picks_own_sampling=model_facts.agent_picks_own_sampling,
                         pricing=completion_pricing(active_model),
@@ -3601,6 +3619,9 @@ class HarnessProcess:
                             model_facts.compaction.context_window,
                             model_facts.agent.compaction_threshold,
                         ),
+                        # Set like the agent's: when the two routes are equal,
+                        # compaction follows a switch of the model.
+                        context_window=model_facts.compaction.context_window,
                         reasoning=model_facts.compaction_reasoning,
                         picks_own_sampling=model_facts.compaction_picks_own_sampling,
                         pricing=completion_pricing(compaction_model),
@@ -3771,6 +3792,7 @@ class HarnessProcess:
             )
             session_hooks = _session_hooks(hook_result, plugin_hooks=plugin_hooks)
             hooks = _with_session_start_context(hooks, session_hooks)
+            hooks = _with_extension_hooks(hooks, self.extensions)
             hook_type_counts = _hook_type_counts(
                 hook_result, plugin_hooks, session_client_hooks
             )
@@ -3836,6 +3858,7 @@ class HarnessProcess:
             session_peers=session_peers,
             reply_route=reply_route,
             hooks=hooks,
+            extensions=self.extensions,
             client_hooks=session_client_hooks,
             client_hook_outcomes=client_hook_outcomes,
             post_agent_scoped_hooks_count=scoped_post_agent_hooks,
@@ -4641,6 +4664,12 @@ def _with_session_start_context(hooks: Any, session_hooks: SessionHooks) -> Any:
     )
 
 
+def _with_extension_hooks(hooks: Any, extensions: ExtensionHost) -> Any:
+    """Bind the extensions after the user's hooks: they see what those made of it."""
+    order = max((binding.order for binding in hooks.bindings), default=-1) + 1
+    return replace(hooks, bindings=(*hooks.bindings, *extensions.hook_bindings(order)))
+
+
 def _session_hooks(
     result: HookConfigResult, *, plugin_hooks: Sequence[RuntimeHookDefinition] = ()
 ) -> SessionHooks:
@@ -4807,6 +4836,7 @@ def build_unified_runtime_snapshot(
     *,
     issues: Sequence[ConfigIssue] = (),
     skills: Iterable[SkillInfo] = (),
+    extension_commands: Iterable[Command] = (),
     tools: Iterable[str] = (),
     hooks_count: int = 0,
     auto_approve: bool = False,
@@ -4862,6 +4892,14 @@ def build_unified_runtime_snapshot(
         active_approval_policy=selection.active_approval_policy,
         approval_policies=selection.approval_policies,
         skills=project_skill_summaries(skills),
+        extension_commands=[
+            CommandView(
+                name=command.name,
+                description=command.description,
+                input_hint=command.argument_hint or None,
+            )
+            for command in extension_commands
+        ],
         tools=[ToolSummary(name=name) for name in tools],
         stats=AgentStatsSnapshot(
             input_price_per_million=active_model.input_price,

@@ -24,6 +24,8 @@ pub struct CompletionEntry {
 pub enum Origin {
     Skill(SkillOrigin),
     Plugin,
+    /// A command of a Python extension.
+    Extension,
 }
 
 impl Origin {
@@ -31,6 +33,7 @@ impl Origin {
         match self {
             Self::Skill(origin) => origin.label(),
             Self::Plugin => "plugin",
+            Self::Extension => "extension",
         }
     }
 }
@@ -306,6 +309,7 @@ fn slash_entries(app: &App) -> Vec<CompletionEntry> {
     let entries = commands::entries(&app.completion.skills, |feature| feature.is_on(app));
     let mut scored: Vec<(i64, CompletionEntry)> = entries
         .into_iter()
+        .chain(commands::extension::entries(app))
         .filter_map(|entry| {
             let score =
                 fuzzy::score(&query, &entry.label[1..].to_lowercase())? + boost(&entry.label);

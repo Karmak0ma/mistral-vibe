@@ -40,6 +40,7 @@ pub(super) fn apply_command(app: &mut App, client: &Arc<Client>, command: Comman
         CommandEvent::SideQuestion(request, answer) => {
             crate::side_question::apply(app, request, answer)
         }
+        CommandEvent::Extension(answer) => crate::commands::extension::apply(app, client, answer),
         CommandEvent::Result(text) => {
             local::add_command_result(&mut app.view.transcript, &id, &text)
         }

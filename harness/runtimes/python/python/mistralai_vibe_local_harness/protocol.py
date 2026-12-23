@@ -603,6 +603,9 @@ class RustContextSettings(RustProtocolModel):
     catalogs: RustCatalogPlacement | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # A context projection may send the agent model less than the context, so Core
+    # sizes requests by what the provider reports; omitted means it never does.
+    requests_projected: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _validate_compaction_model_input_modalities(self) -> Self:

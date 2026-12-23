@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from functools import partial
 import hashlib
 import logging
 from pathlib import Path
@@ -80,6 +81,11 @@ from mistralai_vibe_local_harness.vibe._completion import (
     execute_completion,
     request_route,
 )
+from mistralai_vibe_local_harness.vibe._context_projection import (
+    ContextProjectionRequest,
+    ContextProjections,
+    ContextProjector,
+)
 from mistralai_vibe_local_harness.vibe._file_tools import execute_file_tool
 from mistralai_vibe_local_harness.vibe._hook_matcher import qualified_tool_name
 from mistralai_vibe_local_harness.vibe._mcp_apps import MCPAppToolDenied
@@ -115,6 +121,7 @@ from mistralai_vibe_local_harness.vibe._runtime import (
 )
 from mistralai_vibe_local_harness.vibe._runtime_config import (
     CompletionDeltaSink,
+    LocalModelRoute,
     LocalRuntimeAdapterConfig,
     ProviderRetrySink,
     ToolApprovalMode,
@@ -797,6 +804,7 @@ class _LocalActionState:
         classify_model: str = DEFAULT_SMART_APPROVE_MODEL,
         provided_tool_modes: Mapping[str, ProvidedToolApproval] | None = None,
         declared_tool_groups: Callable[[], frozenset[str]] = frozenset,
+        context_projections: ContextProjections | None = None,
     ) -> None:
         self._config = config
         self._model_execution_sink: Callable[[RustLLMCallAction, str], None] | None = (
@@ -812,6 +820,14 @@ class _LocalActionState:
         # The groups a Session API client declared, read per call: a client can
         # declare others between Turns. They are gated at ``declared_tool_mode``.
         self._declared_tool_groups = declared_tool_groups
+        self._context_projector = (
+            None
+            if context_projections is None
+            else ContextProjector(context_projections)
+        )
+        # The size the provider reported for the last agent call, reply
+        # included; None until this process has made one.
+        self._context_tokens: int | None = None
         self._hook_handlers = hook_handlers
         self._session_id = session_id
         # The shell's login profile runs once per session, not per command.
@@ -1206,6 +1222,50 @@ class _LocalActionState:
                 ),
             )
 
+    async def _projected(
+        self,
+        action: RustLLMCallAction,
+        messages: list[RustMessage],
+        route: LocalModelRoute,
+    ) -> list[RustMessage]:
+        """The messages a request sends, once the projections edited them.
+
+        ``self._messages`` keeps the whole context: smart approve judges calls
+        against it.
+        """
+        projector = self._context_projector
+        if projector is None:
+            return messages
+        projected, notices = await projector.project(
+            ContextProjectionRequest(
+                session_id=self._session_id,
+                turn_id=action.turn_id,
+                purpose=action.purpose,
+                model=route.model,
+                context_window=route.context_window,
+                context_tokens=self._context_tokens,
+                provider=self._config.provider,
+                cwd=str(self._config.workspace.cwd),
+            ),
+            messages,
+        )
+        if notices:
+            # Shown as a pre_llm hook's warning is: both act before a model
+            # call, and clients draw a hook's notice inside its run.
+            run = partial(HookNoticeData, scope="pre_llm", turn_id=action.turn_id)
+            await self._emit_notice(run(kind="hook_run_started"))
+            for notice in notices:
+                await self._emit_notice(
+                    run(
+                        kind="hook_completed",
+                        hook_name=notice.name,
+                        status=notice.status,
+                        content=notice.text,
+                    )
+                )
+            await self._emit_notice(run(kind="hook_run_completed"))
+        return projected
+
     async def _track_llm(
         self,
         action: RustLLMCallAction,
@@ -1268,7 +1328,9 @@ class _LocalActionState:
                     )
                 except Exception:
                     logger.debug("Model execution capture failed", exc_info=True)
-            shown = show_context(self._messages)
+            shown = await self._projected(
+                action, show_context(self._messages), request_route(action, config)
+            )
             coro = execute_completion(
                 action,
                 shown,
@@ -1277,7 +1339,12 @@ class _LocalActionState:
                 retry_sink=self._retry_sink,
                 delta_sink=self._delta_sink,
             )
-            return await self._track_llm(action, config, shown, coro)
+            event = await self._track_llm(action, config, shown, coro)
+            if action.purpose == "agent" and isinstance(
+                event, RustCompletionSucceededEvent
+            ):
+                self._context_tokens = event.result.usage.total_tokens
+            return event
         if (
             isinstance(action, RustProvidedToolCallAction)
             and self._provided_tool_executor is not None

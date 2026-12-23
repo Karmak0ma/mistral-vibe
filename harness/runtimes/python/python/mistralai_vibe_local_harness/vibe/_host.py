@@ -103,6 +103,7 @@ from mistralai_vibe_local_harness.vibe._connector_runtime import (
     ConnectorRuntime,
     plan_connector_snapshot,
 )
+from mistralai_vibe_local_harness.vibe._context_projection import ContextProjections
 from mistralai_vibe_local_harness.vibe._declared_tools import (
     DECLARED_TOOLS_LEFT_OUT,
     SessionClientTools,
@@ -977,6 +978,7 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
         self._configured_adapter_config: LocalRuntimeAdapterConfig | None = None
         self._hook_handlers = HookHandlers()
         self._provided_tool_groups: dict[str, _ProvidedToolGroup] = {}
+        self._context_projections: ContextProjections | None = None
         self._plugin_provider: SessionPluginProvider | None = None
         self._plugin_store: PluginPackageStore | None = None
         self._requested_plugins: tuple[ResolvedPluginDefinition, ...] = ()
@@ -1166,6 +1168,14 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
             for name in group_names:
                 self._provided_tool_groups[name] = group
             self._subagent_configuration_stale = True
+
+    def configure_context_projections(self, projections: ContextProjections) -> None:
+        """Let ``projections`` edit the requests of every Session opened from now on.
+
+        Set ``requests_projected`` in the Core context settings with it, or Core
+        compacts by the size of a context the model is not sent.
+        """
+        self._context_projections = projections
 
     def configure_mcp(  # noqa: PLR0913 - keyword-only MCP runtime seams
         self,
@@ -4512,6 +4522,7 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                 foreign_binding_ids=foreign_ids,
                 provided_tool_modes=provided_tool_modes,
                 declared_tool_groups=lambda: client_tools.group_names,
+                context_projections=self._context_projections,
             )
             if adapter_config is not None
             or provided_tool_executor is not None
@@ -5190,6 +5201,7 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                 foreign_binding_ids=foreign_ids,
                 provided_tool_modes=provided_tool_modes,
                 declared_tool_groups=lambda: client_tools.group_names,
+                context_projections=self._context_projections,
             )
             if adapter_config is not None
             or provided_tool_executor is not None

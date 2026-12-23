@@ -935,6 +935,9 @@ _KNOWN_CORE_FIELDS = {
         "instructions",
         "model_facts",
         "notifications",
+        # Whether something edits requests before they are sent. It does not
+        # depend on the model: a model switch keeps it.
+        "requests_projected",
     }),
 }
 

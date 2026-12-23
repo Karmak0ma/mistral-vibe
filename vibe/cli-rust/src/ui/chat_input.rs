@@ -109,6 +109,7 @@ fn draw_box(app: &App, f: &mut Frame, area: Rect, title: Line<'static>) -> Optio
     let steer =
         owns_keys && prefix.is_none() && body.is_empty() && crate::background_work::steerable(app);
     let hint = crate::commands::argument_hint(prefix, body)
+        .or_else(|| crate::commands::extension::argument_hint(app, prefix, body))
         .map(|h| (h, theme::muted_style()))
         .or(steer.then(|| (STEER_PLACEHOLDER, theme::placeholder_style())))
         .or((app.side_question.typing && body.is_empty())
@@ -322,7 +323,7 @@ fn render_body_line(
     sel: Option<(usize, usize)>,
     caret: Option<usize>,
     styles: &BodyStyles,
-    hint: Option<(&'static str, Style)>,
+    hint: Option<(&str, Style)>,
 ) -> Line<'static> {
     let input_style = styles.input;
     let mut spans = vec![gutter];
@@ -358,13 +359,13 @@ fn render_body_line(
         let split = hint.chars().next().map_or(0, char::len_utf8);
         let cell = if split == 0 { " " } else { &hint[..split] };
         spans.push(Span::styled(
-            cell,
+            cell.to_owned(),
             super::text_cell::style(input_style, true, false),
         ));
         hint = &hint[split..];
     }
     if !hint.is_empty() {
-        spans.push(Span::styled(hint, hint_style));
+        spans.push(Span::styled(hint.to_owned(), hint_style));
     }
     Line::from(spans)
 }

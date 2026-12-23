@@ -1,0 +1,297 @@
+"""The Python extension API of Vibe.
+
+An extension is a Python module in ``~/.vibe/extensions`` with a function named
+``extension``. Vibe calls it once per process and gives it an
+:class:`ExtensionAPI` to register event handlers, tools and slash commands on::
+
+    from vibe.extensions import ExtensionAPI, InputEvent, SessionContext
+
+
+    def extension(vibe: ExtensionAPI) -> None:
+        @vibe.on("input")
+        def shout(event: InputEvent, session: SessionContext) -> None:
+            session.notify(event.text.upper())
+
+One process serves many sessions, subagents included, and so does one extension.
+What belongs to one session goes in ``session.state`` (memory) or
+``session.entries`` (disk), never in a module variable.
+
+A handler may be a plain function or an async one. A plain function runs on a
+thread, so it may block; an async one runs on Vibe's event loop, so it must not.
+Handlers of one extension never run at the same time for the same session.
+
+``docs/extensions.md`` has the full contract.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal, overload
+
+from vibe.extensions._entry_log import Entry, EntryLog, Message
+
+type JsonObject = Mapping[str, Any]
+type EventName = Literal[
+    "session_start",
+    "input",
+    "context",
+    "tool_call",
+    "tool_result",
+    "turn_end",
+    "session_end",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class SessionStartEvent:
+    """The extension is about to see its first event of this session.
+
+    Also after a restart of Vibe. ``session.entries`` is still empty then: which
+    entries belong to the conversation is known from the first ``context`` event.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class SessionEndEvent:
+    """The session closed. ``session.state`` is dropped after this event."""
+
+
+@dataclass(frozen=True, slots=True)
+class InputEvent:
+    """The user sent a message, and no model call was made for it yet."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ContextEvent:
+    """The model is about to be called with ``messages``."""
+
+    messages: Sequence[Message]
+    # A "compaction" call asks for a summary of the messages.
+    purpose: Literal["agent", "compaction"]
+    turn_id: str | None
+    model: str
+    provider: str | None
+    context_window: int | None
+    # What the provider counted for the last agent call, its reply included.
+    context_tokens: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCallEvent:
+    """A tool is about to run."""
+
+    name: str
+    call_id: str
+    arguments: JsonObject
+
+
+@dataclass(frozen=True, slots=True)
+class ToolResultEvent:
+    """A tool has run, and the model has not read its result yet."""
+
+    name: str
+    call_id: str
+    arguments: JsonObject
+    text: str
+    failed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TurnEndEvent:
+    """The model gave its last reply of a turn."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReplaceText:
+    """Answers ``input`` or ``tool_result``: go on with this text instead."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReplaceArguments:
+    """Answers ``tool_call``: run the tool with these arguments instead."""
+
+    arguments: JsonObject
+
+
+@dataclass(frozen=True, slots=True)
+class Block:
+    """Answers ``input`` or ``tool_call``: stop it, and say why."""
+
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class EditMessages:
+    """Answers ``context``: send the messages with these edits.
+
+    The edits are described in ``docs/extensions.md``. They change this request
+    only: the session's history stays as it is.
+    """
+
+    edits: Sequence[JsonObject]
+
+
+class ToolError(Exception):
+    """Raised by a tool to refuse a call; the model reads the message."""
+
+
+@dataclass(frozen=True, slots=True)
+class ToolInvocation:
+    call_id: str
+    arguments: JsonObject
+
+
+@dataclass(frozen=True, slots=True)
+class CommandResult:
+    """What a slash command answers."""
+
+    # Shown to the user.
+    text: str = ""
+    # Sent to the model as the user's next message.
+    prompt: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SessionContext:
+    """The session a handler runs for."""
+
+    session_id: str
+    cwd: Path
+    is_subagent: bool
+    # Free for the extension to use; dropped when the session closes.
+    state: dict[str, Any]
+    # State that is saved, and follows a rewind and a fork by itself. Empty
+    # until this process has made a model call for the session.
+    entries: EntryLog
+    # Shows the user a line in the transcript, at the next model call.
+    notify: Callable[[str], None]
+
+
+type Answer[T] = T | None | Awaitable[T | None]
+type InputHandler = Callable[[InputEvent, SessionContext], Answer[ReplaceText | Block]]
+type ContextHandler = Callable[[ContextEvent, SessionContext], Answer[EditMessages]]
+type ToolCallHandler = Callable[
+    [ToolCallEvent, SessionContext], Answer[ReplaceArguments | Block]
+]
+type ToolResultHandler = Callable[
+    [ToolResultEvent, SessionContext], Answer[ReplaceText]
+]
+type TurnEndHandler = Callable[[TurnEndEvent, SessionContext], Answer[None]]
+type SessionStartHandler = Callable[[SessionStartEvent, SessionContext], Answer[None]]
+type SessionEndHandler = Callable[[SessionEndEvent, SessionContext], Answer[None]]
+type ToolHandler = Callable[[ToolInvocation, SessionContext], str | Awaitable[str]]
+type CommandHandler = Callable[
+    [str, SessionContext], CommandResult | Awaitable[CommandResult]
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Tool:
+    """A tool for the model, which knows it as ``<extension>__<name>``."""
+
+    name: str
+    description: str
+    input_schema: JsonObject
+    run: ToolHandler
+
+
+@dataclass(frozen=True, slots=True)
+class Command:
+    """A slash command. It runs at once, also while the agent works."""
+
+    name: str
+    description: str
+    run: CommandHandler
+    argument_hint: str = ""
+
+
+@dataclass(slots=True)
+class ExtensionAPI:
+    """What an extension registers its parts on."""
+
+    name: str
+    # For the extension's own files, such as its settings. Not created.
+    data_dir: Path
+    handlers: dict[str, list[Callable[..., Any]]] = field(default_factory=dict)
+    tools: dict[str, Tool] = field(default_factory=dict)
+    commands: dict[str, Command] = field(default_factory=dict)
+
+    @overload
+    def on(
+        self, event: Literal["session_start"]
+    ) -> Callable[[SessionStartHandler], SessionStartHandler]: ...
+    @overload
+    def on(self, event: Literal["input"]) -> Callable[[InputHandler], InputHandler]: ...
+    @overload
+    def on(
+        self, event: Literal["context"]
+    ) -> Callable[[ContextHandler], ContextHandler]: ...
+    @overload
+    def on(
+        self, event: Literal["tool_call"]
+    ) -> Callable[[ToolCallHandler], ToolCallHandler]: ...
+    @overload
+    def on(
+        self, event: Literal["tool_result"]
+    ) -> Callable[[ToolResultHandler], ToolResultHandler]: ...
+    @overload
+    def on(
+        self, event: Literal["turn_end"]
+    ) -> Callable[[TurnEndHandler], TurnEndHandler]: ...
+    @overload
+    def on(
+        self, event: Literal["session_end"]
+    ) -> Callable[[SessionEndHandler], SessionEndHandler]: ...
+    def on(self, event: str) -> Callable[[Any], Any]:
+        """Call the decorated function for every ``event``."""
+        if event not in EventName.__value__.__args__:
+            raise ValueError(f"there is no event {event!r}")
+
+        def register(handler: Any) -> Any:
+            self.handlers.setdefault(event, []).append(handler)
+            return handler
+
+        return register
+
+    def register_tool(self, tool: Tool) -> None:
+        if tool.name in self.tools:
+            raise ValueError(f"tool {tool.name!r} is registered twice")
+        self.tools[tool.name] = tool
+
+    def register_command(self, command: Command) -> None:
+        if command.name in self.commands:
+            raise ValueError(f"command {command.name!r} is registered twice")
+        self.commands[command.name] = command
+
+
+__all__ = [
+    "Block",
+    "Command",
+    "CommandResult",
+    "ContextEvent",
+    "EditMessages",
+    "Entry",
+    "EntryLog",
+    "ExtensionAPI",
+    "InputEvent",
+    "Message",
+    "ReplaceArguments",
+    "ReplaceText",
+    "SessionContext",
+    "SessionEndEvent",
+    "SessionStartEvent",
+    "Tool",
+    "ToolCallEvent",
+    "ToolError",
+    "ToolInvocation",
+    "ToolResultEvent",
+    "TurnEndEvent",
+]

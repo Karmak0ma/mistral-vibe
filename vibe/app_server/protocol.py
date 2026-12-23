@@ -171,6 +171,7 @@ SERVER_METHODS: tuple[str, ...] = (
     "diagnostics/logLevel/read",
     "diagnostics/logLevel/write",
     "events/read",
+    "extensions/command",
     "feedback/record",
     "feedback/shouldShow",
     "session/history/get",
@@ -2440,6 +2441,10 @@ class RuntimeSnapshot(ProtocolModel):
     active_approval_policy: ApprovalPolicySummary
     approval_policies: list[ApprovalPolicySummary]
     skills: list[SkillSummary]
+    # Slash commands of the user's Python extensions, run by `extensions/command`.
+    extension_commands: list[CommandView] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     tools: list[ToolSummary]
     stats: AgentStatsSnapshot
     context_window: int
@@ -4331,6 +4336,22 @@ class CommandsListParams(ProtocolModel):
 
 class CommandsListResponse(ProtocolModel):
     commands: list[CommandView]
+
+
+class ExtensionCommandParams(ProtocolModel):
+    """Run a slash command of a Python extension, without a model call."""
+
+    session_id: str
+    # Without the slash.
+    name: str
+    args: str = ""
+
+
+class ExtensionCommandResponse(ProtocolModel):
+    text: str
+    # A message for the model that the command stands for: the client sends it
+    # as the user's next prompt.
+    prompt: str | None = None
 
 
 class GoalGetParams(ProtocolModel):

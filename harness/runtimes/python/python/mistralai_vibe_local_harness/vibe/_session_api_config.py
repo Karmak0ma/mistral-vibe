@@ -256,6 +256,7 @@ def session_config_from_agent_config(
         else compiled.profile.instruction_bundle,
         picks_own_sampling=card.picks_own_sampling,
         output_room=room,
+        context_window=facts.context_window,
     )
     # Compaction follows the model unless the Session set its own.
     follows = current_local.compaction_model == current_local.active_model

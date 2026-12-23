@@ -24,6 +24,11 @@ from mistralai_vibe_local_harness.vibe._connector_models import (
     connector_authorization_required,
     connector_sign_in_unavailable,
 )
+from mistralai_vibe_local_harness.vibe._context_projection import (
+    ContextProjection,
+    ContextProjectionRequest,
+    ContextProjections,
+)
 from mistralai_vibe_local_harness.vibe._credentials import (
     AwsCredentials,
     ProviderAuthReason,
@@ -279,6 +284,9 @@ __all__ = [
     "ConnectorRouteSnapshot",
     "ConnectorRuntimeFailure",
     "ConnectorSourceState",
+    "ContextProjection",
+    "ContextProjectionRequest",
+    "ContextProjections",
     "DeferredTurnPreparation",
     "DeferredTurnPreparationContext",
     "DeferredTurnPreparationError",

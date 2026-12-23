@@ -1,0 +1,254 @@
+# Design: extensions, version 2 (stages 1 to 3)
+
+Status: for review. Nothing in this document is built, except the parts named as
+existing. The contract of what exists is [extensions.md](extensions.md).
+
+Goal: extensions in this personal fork that can do what the owner's pi extensions
+do. The stages are:
+
+1. **Base**: parallel calls, cancellation, no fixed tool time limit, `/reload`.
+2. **Session control**: messages into a session, interruption, turn outcomes.
+3. **Subagents in Herdr panes**, an extension that proves stages 1 and 2.
+4. Simple UI: dialogs, status line, shortcuts. Not designed here.
+5. Full UI: panels and custom screens. Not designed here.
+
+## Decisions already made
+
+| Decision | Reason |
+| --- | --- |
+| Extensions run inside the app server process | pi does the same. A terminal has its own app server, so a fault stays in one terminal. A protocol for every API part is a lot of code for one user |
+| This is a private fork | No compatibility promise. New code goes in new files, so that merging a Vibe release stays easy |
+| Outside Herdr, Vibe's own subagents stay as they are | So the API needs no control of native subagents. That removes the hardest part of stage 2 |
+
+## Stage 1: base
+
+### Parallel calls
+
+Today one lock per extension and session covers handlers, tools and commands. A
+tool that waits for a subagent would block the tool that cancels it.
+
+- The lock covers **event handlers only**. They keep their promise: never two at
+  the same time for one session.
+- Tools and commands run beside each other and beside handlers.
+- `EntryLog` gets its own lock, because two tools can now append together.
+- `session.state` is shared. An extension that changes it from several tools guards
+  it itself; the contract says so.
+
+The Runtime already starts every action as its own task
+(`_runtime.py`, `harness-action:<id>`), so nothing changes there.
+
+### Cancellation and time limits
+
+- The fixed limit of 600 s goes. `Tool(timeout_s=600)` stays the default and
+  `timeout_s=None` removes it.
+- An interrupted turn cancels the task of the tool. An `async` tool gets
+  `asyncio.CancelledError` and can clean up.
+- A plain function runs on a thread, which cannot be stopped. `ToolInvocation` gets
+  `cancelled: threading.Event`, set on interruption and on timeout.
+
+### `/reload`
+
+Vibe has `/reload` for its configuration. It requires an idle session, derives the
+configuration again and pushes it into the open session. Extensions join it:
+
+1. Load the extension files again under new module names. If one fails, keep the
+   old version of that extension running and report the error.
+2. Call `session_end` on the old extensions, with `reason="reload"`.
+3. Swap the list inside the existing `ExtensionHost`, which every session holds.
+4. Let the existing reload push the new tool groups and commands.
+
+Hook handlers and context projections are registered once with the Host. They must
+therefore be **fixed dispatchers**, one for each event, that look the extensions up
+when they run. Today they are built from the extensions loaded at start.
+
+`session.state` is lost on a reload. `session.entries` is on disk and stays.
+
+**Risk to test first:** `requests_projected` is a Core setting, and Core may read it
+only when a session is built. If so, it is set for every session as soon as the
+extensions folder exists.
+
+### Settings
+
+`~/.vibe/config.toml`:
+
+```toml
+[extensions]
+disabled = ["name"]
+disabled_in_subagents = ["name"]
+```
+
+A subagent in a Herdr pane is a full `vibe` process with the same Vibe home, so it
+loads every extension, except those in `disabled_in_subagents`. A list of what to
+leave out is simpler than pi's list of what to load: a new extension works in
+subagents without more setup. Vibe's own subagents run in the parent's process and
+share its extensions, so this list does not apply to them.
+
+`VIBE_NO_EXTENSIONS=1` starts Vibe with none, for when one breaks the start.
+
+Dependencies stay out: an extension uses the standard library and what Vibe ships.
+No extension planned here needs more.
+
+## Stage 2: session control
+
+Additions to `SessionContext`. All can be called from any thread.
+
+| Addition | Meaning |
+| --- | --- |
+| `send(text, *, wake=True)` | Give the model a message that the user did not type |
+| `interrupt()` | Stop the running turn, as Esc does |
+| `interactive: bool` | False in `vibe -p`, where nobody can answer and the process ends with the turn |
+| `approval_policy: str` | The policy the session runs under, such as `accept-edits` |
+
+New event `turn_settled`, with `outcome` (`completed`, `interrupted` or `failed`),
+`text` (the last reply) and `error`. `turn_end` stays for what it is: a hook before
+the reply is accepted, which does **not** run for an interrupted turn.
+
+### How `send` works
+
+| Session | Path | Existing code |
+| --- | --- | --- |
+| A turn runs | Added to that turn; the model reads it at its next call | `steer_turn` |
+| Idle, `wake=True` | Starts a turn | `WakeEntry`, `_start_subscription_turn` |
+| Idle, `wake=False` | Kept, and sent with the next turn | Queue in the extension host |
+
+- A turn can end between the check and the steer. The steer is then refused, and the
+  message takes the idle path. A message is delivered once.
+- **Vibe's limits for wake turns stay**: at most 20 since the user last wrote, and
+  none after the user stopped a turn. Held messages go with the user's next message,
+  and a notice says so. Without this, an extension could spend money without end.
+- Only for root sessions. In a native subagent it raises an error.
+
+`turn_settled` comes from `SessionFollowerConsumer`, which reports every ended turn
+with its final status. Its callbacks must not block, so the host starts a task.
+
+`subagents` needs one more thing from stage 2: `vibe.replaces_subagents()` turns off
+`enable_subagents` for the sessions of this process, so that the model does not see
+two ways to do the same thing.
+
+## Stage 3: subagents in Herdr panes
+
+The extension is `~/repos/pi-tools/vibe/subagents`, linked into
+`~/.vibe/extensions`. It registers its tools only when `HERDR_ENV=1` and
+`HERDR_PANE_ID` are set and the `herdr` binary is found. Otherwise it does nothing
+and Vibe's own subagents are used.
+
+### What was measured
+
+A test in real panes of Herdr 0.9.5, with Vibe 3.2.8, this branch and a mock model:
+
+| Step | Result |
+| --- | --- |
+| Start `vibe '<task>'` in a new pane with `pane split` and `pane run` | Works; result after about 5 s |
+| Herdr's view of the child, with Vibe's `herdr` plugin on | `done`, and `blocked` on an approval |
+| `herdr agent start` | Has no `vibe` kind |
+| `herdr agent prompt` | Refused: `agent_not_ready`, also after `agent rename` |
+| Follow-up by typing into the pane | Works |
+| Approve in the pane | Works. Herdr shows `blocked` until the tool ends |
+| Esc while a tool runs | Stops the tool. **No `turn_end` event and Herdr still shows `blocked`** |
+| New message after Esc | Works, with the history |
+| Close the pane, then `vibe --resume <id> '<task>'` | Same session, full history |
+
+Two conclusions: Herdr's status cannot tell the parent when a task ends, and typing
+into a pane can mix with what the user types there. So parent and child talk through
+files, and Herdr is used only to open, close and check panes.
+
+### Parent and child
+
+The same extension runs in both. Each task has a folder, readable by the user only:
+
+```text
+<extension data>/tasks/<task id>/
+  task.json      session ID, agent, pane, folder, parent session
+  prompt.txt     the task
+  inbox.jsonl    parent to child: a message, or an interruption
+  events.jsonl   child to parent: started, settled with outcome and text
+```
+
+- The parent picks the child's session ID and starts
+  `vibe --session-id <uuid> ... "$(cat prompt.txt)"` with
+  `VIBE_SUBAGENT_DIR=<folder>`.
+- The child reports only for the session with that ID. Its shell commands inherit
+  the variable, so a `vibe -p` started there must not report as the subagent.
+- The child writes `turn_settled` to `events.jsonl`, and turns lines of
+  `inbox.jsonl` into `session.send(...)` or `session.interrupt()`.
+- Files survive a restart of the parent, which then finds its children again. A
+  socket would not. Both sides look for new lines every 0.2 s.
+
+### Tools
+
+The names and behaviour follow `subagents-vflo`.
+
+| Tool | Behaviour |
+| --- | --- |
+| `subagent(tasks[], async)` | Up to 8 tasks, 4 at a time. Waits, or returns IDs at once |
+| `subagent_continue(taskId, task, async)` | Next request to the same child, in its pane or with `--resume` in a new one |
+| `subagent_status(ids)` | States, without output |
+| `subagent_wait(ids, timeoutSeconds)` | Waits for background tasks |
+| `subagent_cancel(ids, kill)` | Pause by default, or kill |
+
+`/subagents` lists the tasks with their panes.
+
+- **Background results** use `session.send`, one message when all tasks of the call
+  have ended. In `vibe -p` and in a subagent, an `async` call runs blocking and its
+  result says so. The parent takes the end of a subagent's turn as the result, so a
+  subagent that answers "started in the background" would lose the real one.
+- **Pause** writes an interruption to the inbox. If the child does not settle within
+  10 s it is killed, and the result says so.
+- **Kill** closes the pane, and first the panes of the child's own subagents, deepest
+  first. The saved sessions stay and can be continued.
+- **Esc in the parent** while it waits pauses the children it waits for.
+- **A child that dies**: the parent checks the pane every 2 s. A pane that is gone,
+  or back at the shell, fails the task and keeps its last output.
+- **The user types in a child's pane**: allowed. A turn that the parent did not ask
+  for is not reported as a result.
+
+### Agents
+
+Built in: `explore` (reads only) and `build`. The user adds Markdown files in
+`~/.vibe/extension-data/subagents/agents/`, in the format of `subagents-vflo`:
+`name`, `description`, `model`, `thinking`, `subagents` and `disabled_tools`, with the
+instructions as the text.
+
+- Model, thinking and tools become `--model`, `--thinking` and `--disabled-tools`.
+  `--enabled-tools` limits tools only in `vibe -p`, so a list of allowed tools is not
+  possible this way.
+- `--system-prompt-file` also works only in `vibe -p`. The child's extension adds the
+  instructions to the system prompt with a `context` edit, the same on each request.
+- Vibe's own agent files are not used: `--agent` refuses those of type `subagent`.
+
+### Rules
+
+- **Approvals**: a child starts with the parent's `approval_policy`. The user
+  answers its questions in its pane.
+- **Trust**: `--trust` is passed only when the child's folder is the parent's or
+  inside it. Otherwise Vibe asks in the pane.
+- **Nesting**: a child gets these tools when its agent allows it: `build` does,
+  `explore` does not, and an agent file says `subagents: true`. The limit is 3
+  levels, as in `subagents-vflo`. `VIBE_SUBAGENT_DEPTH` carries the level, so that a
+  `vibe` started by a child's shell command counts too. `task.json` names the parent
+  task, which is how a kill finds the descendants.
+- **Layout**: the first child opens to the right, the next ones below it. Focus stays
+  with the parent.
+- **Finished panes** close by default, after success and after failure, once the
+  result is saved. The setting `keep_subagent_panes_open` has the names and meanings
+  of `subagents-vflo`, but its default here is `close_on_success_and_failure`. A
+  paused child keeps its pane. A closed child is continued with `--resume`.
+- **Cost**: Vibe's limits and totals of the parent do not include these children.
+
+## Tests
+
+Each has a real risk behind it. No test repeats what another one covers.
+
+1. Stage 1: a tool is cancelled while another one waits; a thread tool sees
+   `cancelled`; `/reload` changes a tool, a command and a handler in an open
+   session; a broken file keeps the old version.
+2. Stage 2, with the mock model: `send` during a turn, when idle, at the moment a
+   turn ends, and after the user stopped a turn; `turn_settled` for each outcome.
+3. Stage 3: the task logic against a fake `herdr` command, and one run in real panes
+   that repeats the measured table through the tools.
+
+## Not included
+
+Live progress of a tool in the transcript, dialogs, returning images, model calls,
+other providers, and sessions other than the current one. They belong to stages 4
+and 5, or wait until an extension needs them.

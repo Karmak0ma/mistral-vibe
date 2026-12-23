@@ -277,6 +277,9 @@ class LocalModelRoute:
     # What the model's window leaves for output once a request's input reaches
     # the compaction threshold; None when unknown.
     output_room: int | None = None
+    # The model's context window, for a context projection to size its edits by; None
+    # when unknown.
+    context_window: int | None = None
     # The model's reasoning levels; None when nobody knows them.
     reasoning: ReasoningSupport | None = None
     # The model picks its own temperature and top_p, so a request sends neither.

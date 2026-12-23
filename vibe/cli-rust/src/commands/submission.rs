@@ -94,6 +94,15 @@ pub fn submit(
         }
         return false;
     }
+    if let Some((command, args)) = super::extension::find(app, &value) {
+        let (name, args) = (command.name.clone(), args.to_owned());
+        if super::extension::run(app, client, name, args) {
+            clear_and_remember(app, &value);
+        } else {
+            reject_input(app, &value, "The session is still starting.".to_owned());
+        }
+        return false;
+    }
     let classified = match classify_submitted(mode, &value, &app.completion.skills) {
         ClassifiedInput::SlashCommand { command } if !runs(command, |f| f.is_on(app)) => {
             ClassifiedInput::Prompt {

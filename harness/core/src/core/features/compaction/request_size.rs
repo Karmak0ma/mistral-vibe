@@ -44,6 +44,16 @@ pub(crate) fn model_input_reaches_compaction_threshold(
     let Some(limits) = CompactionLimits::from_settings(&state.config().settings.context) else {
         return Ok(false);
     };
+    // Nothing measured a projected request yet, such as after a rewind, and the
+    // whole context would over-count it: compacting on that guess would throw
+    // away history the request may not even hold. Send it. If it is too large,
+    // the provider refuses it and that refusal compacts.
+    if state.config().settings.context.requests_projected
+        && state.last_reported_context_tokens.is_none()
+        && !state.rebuilt_since_reply
+    {
+        return Ok(false);
+    }
     Ok(corrected_model_input_tokens(state)? >= limits.threshold)
 }
 
@@ -192,7 +202,8 @@ impl RequestMeasurements {
 /// plus the corrected estimate of the messages added since the reply it
 /// reported on, never less than [`MIN_FACTOR`] of the corrected estimate: a
 /// reported size below the estimate counts, but odd usage cannot shrink a
-/// request to a small share of it.
+/// request to a small share of it. A Runtime that projects its requests has no
+/// such least size: a small report is then what a pruned request really is.
 pub(crate) fn corrected_request_tokens(
     settings: &HarnessSettings,
     tools: &[ToolDefinition],
@@ -209,7 +220,11 @@ pub(crate) fn corrected_request_tokens(
     let Some(reported) = measurements.last_reported else {
         return Ok(r.apply(estimate));
     };
-    let least = r.apply((estimate as f64 * MIN_FACTOR).ceil() as u64);
+    let least = if settings.context.requests_projected {
+        0
+    } else {
+        r.apply((estimate as f64 * MIN_FACTOR).ceil() as u64)
+    };
     let after_last_reply = messages
         .iter()
         .rposition(|message| matches!(message.message, Message::Assistant { .. }))
@@ -385,6 +400,41 @@ mod tests {
             corrected_model_input_tokens(&state).unwrap(),
             r.apply(estimate_agent_request_tokens(&state).unwrap())
         );
+    }
+
+    #[test]
+    fn a_projected_request_counts_at_its_reported_size() {
+        // A long history with a reply, then a short new message.
+        let state = started_with_long_request();
+        let estimate = estimate_agent_request_tokens(&state).unwrap();
+        let state = reply_with_input_tokens(state, estimate);
+        let mut state = advance(
+            state,
+            user_message_for("turn-2", "a newer question", UserMessageMode::Queue),
+        )
+        .unwrap()
+        .state;
+        // Half the history alone is past the threshold; the last request was not.
+        let whole = estimate_agent_request_tokens(&state).unwrap();
+        state.last_reported_context_tokens = Some(1);
+        edit_config(&mut state, |config| {
+            set_threshold(&mut config.settings, whole / 2)
+        });
+        assert!(model_input_reaches_compaction_threshold(&state).unwrap());
+
+        edit_config(&mut state, |config| {
+            config.settings.context.requests_projected = true
+        });
+        assert!(!model_input_reaches_compaction_threshold(&state).unwrap());
+
+        // A report past the threshold still compacts: the projection is not
+        // keeping the request small.
+        state.last_reported_context_tokens = Some(whole);
+        assert!(model_input_reaches_compaction_threshold(&state).unwrap());
+
+        // With no report, the size is unknown, not the whole context's.
+        state.last_reported_context_tokens = None;
+        assert!(!model_input_reaches_compaction_threshold(&state).unwrap());
     }
 
     #[test]
