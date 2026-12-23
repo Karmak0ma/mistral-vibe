@@ -49,6 +49,8 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any, Final, cast
 from weakref import WeakMethod
 
+from pydantic import ValidationError
+
 from vibe.app_server._tool_calls import (
     ToolCall,
     ToolFailed,
@@ -58,6 +60,7 @@ from vibe.app_server._tool_calls import (
 )
 from vibe.app_server._unified_scheduled_loops import unified_session_dir
 from vibe.app_server.models import ConfigIssue
+from vibe.core.config.models import ExtensionsConfig
 from vibe.extensions import (
     Block,
     Command,
@@ -71,6 +74,7 @@ from vibe.extensions import (
     ReplaceArguments,
     ReplaceText,
     SessionContext,
+    SessionControl,
     SessionEndEvent,
     SessionStartEvent,
     ToolCallEvent,
@@ -78,6 +82,7 @@ from vibe.extensions import (
     ToolInvocation,
     ToolResultEvent,
     TurnEndEvent,
+    TurnSettledEvent,
 )
 from vibe.observability.logging import logger
 
@@ -134,6 +139,7 @@ class ExtensionSessionFacts:
     cwd: Path
     # The session's own ID, or for a subagent the one it runs under.
     root_session_id: str
+    control: SessionControl
 
 
 type ExtensionSessionLookup = Callable[[str], ExtensionSessionFacts | None]
@@ -186,6 +192,9 @@ class ExtensionHost:
         self._reloading = asyncio.Lock()
         self._sessions: dict[str, _Session] = {}
         self._lookups: list[WeakMethod[ExtensionSessionLookup]] = []
+        # ``turn_settled`` handlers at work, by root session.
+        self._settling: dict[str, set[asyncio.Task[None]]] = {}
+        self.settings = ExtensionsConfig()
         # Why some extensions were left out.
         self.issues: list[ConfigIssue] = []
 
@@ -194,8 +203,9 @@ class ExtensionHost:
         """The host of the extensions in ``home``, the user's Vibe folder."""
         if os.environ.get(_OFF_VARIABLE) or not (home / "extensions").is_dir():
             return cls()
-        loaded, issues = _installed(home, {})
+        loaded, settings, issues = _installed(home, {})
         host = cls(loaded, home=home)
+        host.settings = settings
         host.issues = issues
         return host
 
@@ -208,7 +218,7 @@ class ExtensionHost:
         if home is None:
             return
         async with self._reloading:
-            loaded, self.issues = await asyncio.to_thread(
+            loaded, self.settings, self.issues = await asyncio.to_thread(
                 _installed, home, dict(self._extensions)
             )
             # No await from here until the old ones are out: nothing may start
@@ -246,6 +256,11 @@ class ExtensionHost:
     def edits_input(self) -> bool:
         """Whether the model may be sent something else than the user typed."""
         return self._handles("input")
+
+    @property
+    def replaces_subagents(self) -> bool:
+        """Whether an extension brings subagents in place of Vibe's own."""
+        return any(api.replaces_subagents for api in self._extensions.values())
 
     def _handles(self, event: str) -> bool:
         return any(event in api.handlers for api in self._extensions.values())
@@ -380,6 +395,9 @@ class ExtensionHost:
 
     async def end_session(self, root_session_id: str) -> None:
         """End a session and the subagents that ran under it."""
+        # `vibe -p` closes right after its turn, whose end is news until then.
+        if settling := self._settling.get(root_session_id):
+            await asyncio.gather(*settling)
         ended = [
             session_id
             for session_id, session in self._sessions.items()
@@ -388,6 +406,30 @@ class ExtensionHost:
         sessions = [self._sessions.pop(session_id) for session_id in ended]
         running = [each for session in sessions for each in session.running.values()]
         await self._end(running, SessionEndEvent("closed"))
+
+    def turn_settled(self, session_id: str, event: TurnSettledEvent) -> None:
+        """Report the end of a turn. Called where nothing may wait."""
+        if not self._handles("turn_settled"):
+            return
+        # The ends of two turns stay in order: tasks start in the order they are
+        # made, and the lock of an extension lets them in one after the other.
+        task = asyncio.create_task(self._report_settled(session_id, event))
+        tasks = self._settling.setdefault(session_id, set())
+        tasks.add(task)
+
+        def done(task: asyncio.Task[None]) -> None:
+            tasks.discard(task)
+            if not tasks:
+                self._settling.pop(session_id, None)
+
+        task.add_done_callback(done)
+
+    async def _report_settled(self, session_id: str, event: TurnSettledEvent) -> None:
+        try:
+            for running, handler in self._handlers(session_id, "turn_settled"):
+                await self._ask(running, handler, event)
+        except Exception:
+            logger.warning("A turn's end was not reported", exc_info=True)
 
     async def _end(self, ended: Iterable[_Running], event: SessionEndEvent) -> None:
         async def end(running: _Running) -> None:
@@ -593,6 +635,7 @@ class ExtensionHost:
             state={},
             entries=entries,
             notify=notices.append,
+            control=facts.control,
         )
         running = _Running(api, context, notices)
         # A handler that was already on its way during a reload finishes with the
@@ -765,32 +808,36 @@ def _with_text(
 
 def _installed(
     home: Path, earlier: Mapping[str, ExtensionAPI]
-) -> tuple[list[ExtensionAPI], list[ConfigIssue]]:
-    disabled, problems = _disabled(home / "config.toml")
+) -> tuple[list[ExtensionAPI], ExtensionsConfig, list[ConfigIssue]]:
+    settings, problems = _settings(home / "config.toml")
     loaded, more = load_extensions(
-        home / "extensions", home / "extension-data", disabled=disabled, earlier=earlier
+        home / "extensions",
+        home / "extension-data",
+        disabled=settings.disabled,
+        earlier=earlier,
     )
-    return loaded, [*problems, *more]
+    return loaded, settings, [*problems, *more]
 
 
-def _disabled(config: Path) -> tuple[Collection[str], list[ConfigIssue]]:
-    """The names under ``disabled`` of ``[extensions]``.
+def _settings(config: Path) -> tuple[ExtensionsConfig, list[ConfigIssue]]:
+    """``[extensions]`` of the user's own file.
 
-    Read from the user's own file and not from the merged configuration, to which a
-    project adds: it could turn off an extension that guards the user's files.
+    Not of the merged configuration, to which a project adds: it could turn off an
+    extension that guards the user's files, or let one spend more.
     """
     try:
         with config.open("rb") as file:
             document = tomllib.load(file)
     except (OSError, tomllib.TOMLDecodeError):
         # Vibe reports a file it cannot read.
-        return (), []
-    names = document.get("extensions", {})
-    names = names.get("disabled", []) if isinstance(names, dict) else None
-    if isinstance(names, list) and all(isinstance(name, str) for name in names):
-        return names, []
-    message = "extensions.disabled must be a list of names; no extension is disabled"
-    return (), [ConfigIssue(file=str(config), message=message)]
+        return ExtensionsConfig(), []
+    try:
+        return ExtensionsConfig.model_validate(document.get("extensions", {})), []
+    except ValidationError as error:
+        first = error.errors()[0]
+        name = ".".join(["extensions", *map(str, first["loc"])])
+        message = f"{name}: {first['msg']}; [extensions] is ignored"
+        return ExtensionsConfig(), [ConfigIssue(file=str(config), message=message)]
 
 
 def load_extensions(

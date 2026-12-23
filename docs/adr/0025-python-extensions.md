@@ -25,6 +25,8 @@ only module that knows both the API and the Runtime. Its contract is
   to configure Vibe is not consent to run its code in this process.
 - **Faults stay local.** A module that does not load is reported and left out. A
   handler that fails is passed over, except a `tool_call` check, which refuses.
+- **The user keeps the last word.** An extension can send the model messages, but only
+  so many since the user last wrote, and it wakes no session that the user stopped.
 - **Replaceable under open sessions.** `/reload` swaps the extensions. The Runtime
   keeps a session's hook bindings and tool routes from the moment it opens, so these
   are fixed: one binding for each event and one tool group. Each looks the extensions

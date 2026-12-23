@@ -165,6 +165,10 @@ class ExtensionsConfig(BaseModel):
     model_config = _GROUP_CONFIG
 
     disabled: list[str] = Field(default_factory=list)
+    # Messages of extensions to the model since the user last wrote; 0 for no limit.
+    # Higher than Vibe's own limit for wake turns: a long job with background
+    # subagents needs one for each batch, while a loop still ends.
+    max_messages: int = Field(default=100, ge=0)
 
 
 class UtilityModelsConfig(BaseModel):

@@ -84,6 +84,7 @@ Register a handler with `@vibe.on("<event>")`. It gets the event and the session
 | `tool_call` | Before a tool runs | `ReplaceArguments`, `Block` |
 | `tool_result` | Before the model reads a result | `ReplaceText` |
 | `turn_end` | The last reply of a turn | |
+| `turn_settled` | A turn is over: `outcome` is `completed`, `interrupted` or `failed`, with the last `text` and the `error` | |
 | `session_end` | The session closed, or `/reload` replaces the extension; see `reason` | |
 
 Several handlers of one event run in the order they were registered, and
@@ -91,7 +92,8 @@ extensions in the order of their names, after the user's hooks. An extension can
 have one `context` handler. `input`, `tool_call`, `tool_result` and `turn_end` see
 tools by their qualified name, such as `file_system.bash`.
 
-`turn_end` does not come for a turn that the user interrupted.
+`turn_end` runs before the turn is over, and not at all for one that was interrupted or
+failed. `turn_settled` comes after every turn of a main session, not of a subagent.
 
 While a shell command runs, the terminal shows its output as it comes. `tool_result`
 changes what the model reads, not what the user saw.
@@ -114,6 +116,41 @@ has to look at `call.cancelled`, a `threading.Event`:
 while not call.cancelled.wait(1):
     ...
 ```
+
+## Controlling the session
+
+These work from any handler, tool, command, task or thread until the session closes, and
+return at once. In one of Vibe's own subagents `send` and `interrupt` raise
+`RuntimeError`: it belongs to the model that started it.
+
+| Part of `session` | Meaning |
+| --- | --- |
+| `send(text, wake=True)` | Gives the model a message that the user did not type |
+| `interrupt()` | Stops the turn that runs, if any |
+| `interactive` | False in `vibe -p`, where nobody answers and the process ends with the turn |
+| `approval_policy` | The name of the policy in force now, such as `accept-edits` |
+
+A message joins the turn that runs, also one that is about to end: the model then goes
+on. When no turn runs it starts one. With `wake=False`, and always in `vibe -p`, it goes
+into the history instead, for the next turn. Messages sent close together arrive
+together. After `interrupt()`, a message waits for the turn to end and then starts a new
+one.
+
+Vibe stops an extension that would go on without the user. A message does not start a
+turn, but waits in the history, when
+
+- the user stopped a turn since their last message. `interrupt()` does not count.
+- extensions sent 100 since the user's last message. `max_messages` under `[extensions]`
+  in `~/.vibe/config.toml` changes the number; 0 is no limit. What joined or woke the
+  agent together counts as one. A turn that runs then also gets no
+  more; they follow when it ends.
+
+The user gets a notice and goes on with a message of their own.
+
+The model reads the text as it is. Say in it where it comes from.
+
+`vibe.replaces_subagents = True` turns Vibe's own subagents off while the extension is
+loaded. It is for an extension that brings its own.
 
 ## Editing what the model is sent
 

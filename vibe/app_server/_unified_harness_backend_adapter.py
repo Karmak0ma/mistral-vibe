@@ -292,6 +292,7 @@ from vibe.app_server._extension_host import (
     ExtensionHost,
     ExtensionSessionFacts,
 )
+from vibe.app_server._extension_messages import ExtensionMessages
 from vibe.app_server._feedback import FeedbackController
 from vibe.app_server._goal import GOAL_TOOL_NAMES, GoalController
 from vibe.app_server._goal_cost import GoalSpend, GoalSpendMeter, ModelRates
@@ -9961,6 +9962,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             persistent=adapter._persists_to_disk(),
             cwd=adapter._cwd_path(),
             root_session_id=adapter.session_id,
+            control=adapter._extension_messages.on_this_loop(),
         )
 
     def compact_when_turn_ends(self, session_id: str, instructions: str) -> None:
@@ -15156,6 +15158,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             spawn=self._spawn_subscription_task,
         )
         self._follower.add_consumer(self._process_wake)
+        self._extension_messages = ExtensionMessages(self)
+        self._follower.add_consumer(self._extension_messages)
         self._auto_fix_reported: set[str] = set()
         # Goals share the loops' gate: both start work without the user.
         self._goal = UnifiedSessionGoal(
@@ -26263,19 +26267,24 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 )
 
     async def interrupt_turn(
-        self, params: TurnInterruptParams
+        self, params: TurnInterruptParams, *, reason: str | None = None
     ) -> SessionBackendResult[TurnInterruptResponse]:
+        """``reason`` names who else than the client interrupts the root's Turn."""
         self._require_known_session(params.session_id)
         is_root = params.session_id == self.session_id
         result = await harness_call(
             self._commands.interrupt_turn(params)
-            if is_root
-            else self._commands.interrupt_turn(params, reason=USER_STOP_INTERRUPT)
+            if is_root and reason is None
+            else self._commands.interrupt_turn(
+                params, reason=reason or USER_STOP_INTERRUPT
+            )
         )
         if is_root:
             # The client's interrupt is the user's (Esc, the stop button): a goal
             # turn it ends pauses the goal, even if a queued turn starts at once.
-            self._record_interrupt_reason(params.expected_turn_id, CLIENT_INTERRUPT)
+            self._record_interrupt_reason(
+                params.expected_turn_id, reason or CLIENT_INTERRUPT
+            )
         response = result.response
         harness_after_response = result.after_response
         harness_on_response_abandoned = result.on_response_abandoned

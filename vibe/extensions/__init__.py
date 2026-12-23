@@ -31,7 +31,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 import threading
-from typing import Any, Literal, overload
+from typing import Any, Literal, Protocol, overload
 
 from vibe.extensions._entry_log import Entry, EntryLog, Message
 
@@ -43,8 +43,10 @@ type EventName = Literal[
     "tool_call",
     "tool_result",
     "turn_end",
+    "turn_settled",
     "session_end",
 ]
+type TurnOutcome = Literal["completed", "interrupted", "failed"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,9 +113,20 @@ class ToolResultEvent:
 
 @dataclass(frozen=True, slots=True)
 class TurnEndEvent:
-    """The model gave its last reply of a turn."""
+    """The model gave its last reply of a turn, which is about to end."""
 
     text: str
+
+
+@dataclass(frozen=True, slots=True)
+class TurnSettledEvent:
+    """A turn is over, whatever ended it. Not reported for a subagent."""
+
+    outcome: TurnOutcome
+    # The last thing the model said in the turn; empty when it said nothing.
+    text: str
+    # Why it failed.
+    error: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -172,6 +185,17 @@ class CommandResult:
     prompt: str | None = None
 
 
+class SessionControl(Protocol):
+    """Vibe's side of what a :class:`SessionContext` can do."""
+
+    @property
+    def interactive(self) -> bool: ...
+    @property
+    def approval_policy(self) -> str: ...
+    def send(self, text: str, *, wake: bool) -> None: ...
+    def interrupt(self) -> None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class SessionContext:
     """The session a handler runs for."""
@@ -186,6 +210,41 @@ class SessionContext:
     entries: EntryLog
     # Shows the user a line in the transcript, at the next model call.
     notify: Callable[[str], None]
+    # Of the main session, for a subagent too. Use what is below instead.
+    control: SessionControl
+
+    @property
+    def interactive(self) -> bool:
+        """False in ``vibe -p``, which ends with its turn and where nobody answers."""
+        return self.control.interactive
+
+    @property
+    def approval_policy(self) -> str:
+        """The name of the policy that is in force now, such as ``accept-edits``."""
+        return self.control.approval_policy
+
+    def send(self, text: str, *, wake: bool = True) -> None:
+        """Give the model a message that the user did not type.
+
+        It joins the turn that runs. When none runs it starts one, or with
+        ``wake=False`` waits for the user's next message. Returns at once. Can be
+        called from any thread, also after the handler or tool ended, until the
+        session closes. ``docs/extensions.md`` has the limits.
+        """
+        self._require_main_session()
+        if not text.strip():
+            raise ValueError("a message needs text")
+        self.control.send(text, wake=wake)
+
+    def interrupt(self) -> None:
+        """Stop the turn that runs, if any, as Esc does. Returns at once."""
+        self._require_main_session()
+        self.control.interrupt()
+
+    def _require_main_session(self) -> None:
+        # Vibe's own subagents belong to the model that started them.
+        if self.is_subagent:
+            raise RuntimeError("a subagent's session cannot be controlled")
 
 
 type Answer[T] = T | None | Awaitable[T | None]
@@ -198,6 +257,7 @@ type ToolResultHandler = Callable[
     [ToolResultEvent, SessionContext], Answer[ReplaceText]
 ]
 type TurnEndHandler = Callable[[TurnEndEvent, SessionContext], Answer[None]]
+type TurnSettledHandler = Callable[[TurnSettledEvent, SessionContext], Answer[None]]
 type SessionStartHandler = Callable[[SessionStartEvent, SessionContext], Answer[None]]
 type SessionEndHandler = Callable[[SessionEndEvent, SessionContext], Answer[None]]
 type ToolHandler = Callable[[ToolInvocation, SessionContext], str | Awaitable[str]]
@@ -238,6 +298,9 @@ class ExtensionAPI:
     handlers: dict[str, list[Callable[..., Any]]] = field(default_factory=dict)
     tools: dict[str, Tool] = field(default_factory=dict)
     commands: dict[str, Command] = field(default_factory=dict)
+    # Turns off Vibe's own subagents while this extension is loaded. For one that
+    # brings its own: the model must not see two ways to do the same.
+    replaces_subagents: bool = False
 
     @overload
     def on(
@@ -261,6 +324,10 @@ class ExtensionAPI:
     def on(
         self, event: Literal["turn_end"]
     ) -> Callable[[TurnEndHandler], TurnEndHandler]: ...
+    @overload
+    def on(
+        self, event: Literal["turn_settled"]
+    ) -> Callable[[TurnSettledHandler], TurnSettledHandler]: ...
     @overload
     def on(
         self, event: Literal["session_end"]
@@ -301,6 +368,7 @@ __all__ = [
     "ReplaceArguments",
     "ReplaceText",
     "SessionContext",
+    "SessionControl",
     "SessionEndEvent",
     "SessionStartEvent",
     "Tool",
@@ -309,4 +377,6 @@ __all__ = [
     "ToolInvocation",
     "ToolResultEvent",
     "TurnEndEvent",
+    "TurnOutcome",
+    "TurnSettledEvent",
 ]

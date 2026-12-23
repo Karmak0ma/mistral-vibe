@@ -3540,6 +3540,7 @@ class HarnessProcess:
                                     ],
                                 )
                                 if config.enable_subagents
+                                and not self.extensions.replaces_subagents
                                 else RustDisabledRuntimeToolFeature()
                             ),
                             background_processes=(

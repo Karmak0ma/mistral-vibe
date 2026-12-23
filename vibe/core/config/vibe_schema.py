@@ -1697,12 +1697,15 @@ class VibeConfigSchema(ConfigSchema):  # noqa: PLR0904 - the effective config re
         ),
     )
     # Declared so that it is a known setting. The extension host reads the user's
-    # config.toml itself: a project must not turn an extension off.
+    # config.toml itself: a project must neither turn an extension off nor let one
+    # spend more.
     extensions: Annotated[ExtensionsConfig, WithShallowMerge()] = Field(
         default_factory=ExtensionsConfig,
         description=(
             "Python extensions in ~/.vibe/extensions: 'disabled' names those not to"
-            " load. Only your config.toml sets it; a project's cannot."
+            " load, and 'max_messages' limits what they send the agent between two"
+            " messages of yours (0 for no limit). Only your config.toml sets them;"
+            " a project's cannot."
         ),
     )
     enable_subagents: Annotated[bool, WithReplaceMerge()] = Field(

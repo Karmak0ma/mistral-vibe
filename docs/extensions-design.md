@@ -1,6 +1,6 @@
 # Design: extensions, version 2 (stages 1 to 3)
 
-Status: stage 1 is built, stages 2 and 3 are not. The contract of what exists is
+Status: stages 1 and 2 are built, stage 3 is not. The contract of what exists is
 [extensions.md](extensions.md).
 
 Goal: extensions in this personal fork that can do what the owner's pi extensions
@@ -111,19 +111,26 @@ the reply is accepted, which does **not** run for an interrupted turn.
 | --- | --- | --- |
 | A turn runs | Added to that turn; the model reads it at its next call | `steer_turn` |
 | Idle, `wake=True` | Starts a turn | `WakeEntry`, `_start_subscription_turn` |
-| Idle, `wake=False` | Kept, and sent with the next turn | Queue in the extension host |
+| Idle, `wake=False` | Goes into the history at once, for the next turn | `inject_context`, as a message from another session |
 
 - A turn can end between the check and the steer. The steer is then refused, and the
   message takes the idle path. A message is delivered once.
-- **Vibe's limits for wake turns stay**: at most 20 since the user last wrote, and
-  none after the user stopped a turn. Held messages go with the user's next message,
-  and a notice says so. Without this, an extension could spend money without end.
+- **Limits like those of Vibe's wake turns**: at most 100 since the user last wrote
+  (`[extensions] max_messages`; Vibe's own 20 would end a long job with background
+  subagents), and
+  none after the user stopped a turn. Held messages go into the history like those with
+  `wake=False`, and a notice says so. Without this, an extension could spend money
+  without end. Messages that join a turn count too: an extension that sends one from
+  every `turn_end` would keep a single turn going for ever.
+- An interruption by an extension is not one by the user, so it may go on afterwards. A
+  message sent after it waits until that turn has ended, which would swallow it.
+- To smart approve a message counts as one from another session, not as the user's word.
 - Only for root sessions. In a native subagent it raises an error.
 
 `turn_settled` comes from `SessionFollowerConsumer`, which reports every ended turn
 with its final status. Its callbacks must not block, so the host starts a task.
 
-`subagents` needs one more thing from stage 2: `vibe.replaces_subagents()` turns off
+`subagents` needs one more thing from stage 2: `vibe.replaces_subagents = True` turns off
 `enable_subagents` for the sessions of this process, so that the model does not see
 two ways to do the same thing.
 
@@ -175,6 +182,10 @@ The same extension runs in both. Each task has a folder, readable by the user on
   `inbox.jsonl` into `session.send(...)` or `session.interrupt()`.
 - Files survive a restart of the parent, which then finds its children again. A
   socket would not. Both sides look for new lines every 0.2 s.
+
+- The user presses Esc in a child's pane: Vibe then no longer lets `session.send` start a
+  turn there. The parent continues such a child, and one that got `max_messages` messages, by closing
+  the pane and using `--resume` in a new one, where the request counts as typed.
 
 ### Tools
 

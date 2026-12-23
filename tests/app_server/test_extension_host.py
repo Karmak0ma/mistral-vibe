@@ -41,6 +41,19 @@ _MESSAGES = [
 ]
 
 
+class _Control:
+    """What a session can be told to do. The end-to-end tests cover it for real."""
+
+    interactive = True
+    approval_policy = "default"
+
+    def send(self, text: str, *, wake: bool) -> None:
+        raise AssertionError("not expected here")
+
+    def interrupt(self) -> None:
+        raise AssertionError("not expected here")
+
+
 class _Sessions:
     """Plays the session host: every ID names an open session."""
 
@@ -53,6 +66,7 @@ class _Sessions:
             persistent=True,
             cwd=self.root,
             root_session_id=session_id,
+            control=_Control(),
         )
 
 

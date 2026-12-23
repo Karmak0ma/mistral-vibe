@@ -73,11 +73,12 @@ When in a trusted folder, Vibe also looks for project-local configuration:
 
 Python extensions live in `~/.vibe/extensions/`: `<name>.py`, or a folder with an
 `__init__.py`, with a function `extension(vibe)`. One can edit what the model is
-sent, take part in tool calls, add tools and slash commands, and save state. It
-runs inside Vibe with all its rights, so only the user's own folder is read, never
+sent, take part in tool calls, add tools and slash commands, save state, and send
+the agent messages or interrupt it. It runs inside Vibe with all its rights, so only the user's own folder is read, never
 a project's. `/reload` loads changed ones; one that does not load is reported as a
 config issue. `disabled = ["name"]` under `[extensions]` in the user's `config.toml`
-leaves one out, and `VIBE_NO_EXTENSIONS=1` all of them. `docs/extensions.md` in the
+leaves one out, `max_messages = 100` there limits what extensions send the agent
+between two messages of the user, and `VIBE_NO_EXTENSIONS=1` leaves all out. `docs/extensions.md` in the
 Vibe repository has the contract.
 
 The former custom Python tools are no longer supported: Vibe does not load the `.py` files
