@@ -286,7 +286,12 @@ from vibe.app_server._experiments_service import (
     ExperimentsService,
     HeldEval,
 )
-from vibe.app_server._extension_host import ExtensionHost, ExtensionSessionFacts
+from vibe.app_server._extension_host import (
+    EXTENSION_GROUP,
+    EXTENSION_INPUT_BINDING_ID,
+    ExtensionHost,
+    ExtensionSessionFacts,
+)
 from vibe.app_server._feedback import FeedbackController
 from vibe.app_server._goal import GOAL_TOOL_NAMES, GoalController
 from vibe.app_server._goal_cost import GoalSpend, GoalSpendMeter, ModelRates
@@ -7479,9 +7484,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             runners={
                 VIBE_TOOL_GROUP: vibe,
                 **dict.fromkeys(context.client_tools.group_names, client),
-                **dict.fromkeys(
-                    context.extensions.group_names, context.extensions.tool_runner
-                ),
+                EXTENSION_GROUP: context.extensions.tool_runner,
             },
             # A subagent must not end or replace its root's goal, move its
             # session, or set its PR automations.
@@ -7592,11 +7595,10 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         )
         # The user installed the extension, which can do all its tools do without
         # calling one: asking about a tool would protect nothing.
-        extensions = context.extensions
-        if extensions.group_names:
+        if context.extensions.active:
             self._host.configure_provided_tool_executor(
-                extensions.group_names,
-                provided_tool_executor_factory(extensions.tool_runner),
+                [EXTENSION_GROUP],
+                provided_tool_executor_factory(context.extensions.tool_runner),
                 mode="allow",
             )
         # Client tools default to running on the client's own authority ("allow"),
@@ -18119,6 +18121,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             # a rescan, a subagent written since the session started stays
             # unknown. Under the lock, so the scan reads the config just loaded.
             await asyncio.to_thread(context.agents.rediscover)
+            await context.extensions.reload()
         # The files may have moved anything, MCP and connectors included; a
         # turn started from here converges them at its own boundary.
         self._deferred.park()
@@ -23346,6 +23349,11 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         return any(
             binding.point == "pre_agent_turn"
             and binding.id not in _BUILTIN_HOOK_BINDINGS
+            # Bound for a later /reload even when no extension takes the event.
+            and (
+                binding.id != EXTENSION_INPUT_BINDING_ID
+                or self._context.extensions.edits_input
+            )
             for binding in self._context.hooks.bindings
         )
 

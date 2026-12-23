@@ -94,6 +94,7 @@ SETTING_GROUPS: tuple[tuple[str, str, frozenset[str]], ...] = (
             "disabled_skills",
             "enabled_plugins",
             "disabled_plugins",
+            "extensions",
         }),
     ),
     (

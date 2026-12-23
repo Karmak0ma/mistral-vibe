@@ -1,7 +1,7 @@
 """The Python extension API of Vibe.
 
 An extension is a Python module in ``~/.vibe/extensions`` with a function named
-``extension``. Vibe calls it once per process and gives it an
+``extension``. Vibe calls it when it starts and at ``/reload``, and gives it an
 :class:`ExtensionAPI` to register event handlers, tools and slash commands on::
 
     from vibe.extensions import ExtensionAPI, InputEvent, SessionContext
@@ -18,7 +18,9 @@ What belongs to one session goes in ``session.state`` (memory) or
 
 A handler may be a plain function or an async one. A plain function runs on a
 thread, so it may block; an async one runs on Vibe's event loop, so it must not.
-Handlers of one extension never run at the same time for the same session.
+Event handlers of one extension never run at the same time for the same session.
+Tools and commands do, beside each other and beside the handlers: what they share in
+``session.state`` needs a lock.
 
 ``docs/extensions.md`` has the full contract.
 """
@@ -28,6 +30,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+import threading
 from typing import Any, Literal, overload
 
 from vibe.extensions._entry_log import Entry, EntryLog, Message
@@ -55,7 +58,13 @@ class SessionStartEvent:
 
 @dataclass(frozen=True, slots=True)
 class SessionEndEvent:
-    """The session closed. ``session.state`` is dropped after this event."""
+    """The extension is done with this session, whose ``state`` is dropped.
+
+    Stop here what the extension started on its own, such as tasks and threads.
+    After a ``"reload"`` the new version gets a ``session_start``.
+    """
+
+    reason: Literal["closed", "reload"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +156,10 @@ class ToolError(Exception):
 class ToolInvocation:
     call_id: str
     arguments: JsonObject
+    # Set once nobody waits for the answer any more: the user interrupted the turn,
+    # or the time was up. An async tool gets ``asyncio.CancelledError`` as well. A
+    # plain one runs on a thread, which cannot be stopped, and has to look.
+    cancelled: threading.Event = field(default_factory=threading.Event)
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +214,8 @@ class Tool:
     description: str
     input_schema: JsonObject
     run: ToolHandler
+    # None for a tool that waits for something with no limit of its own.
+    timeout_s: float | None = 600.0
 
 
 @dataclass(frozen=True, slots=True)

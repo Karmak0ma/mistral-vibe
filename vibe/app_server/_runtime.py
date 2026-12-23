@@ -85,7 +85,7 @@ from vibe.app_server._credential_selection import (
     DesktopCredentialUnavailable,
     _uses_extension_oidc,
 )
-from vibe.app_server._extension_host import ExtensionHost, load_extensions
+from vibe.app_server._extension_host import ExtensionHost
 from vibe.app_server._hook_matcher import count_scoped_post_agent_matches
 from vibe.app_server._hook_process import HookProcess
 from vibe.app_server._host import HostRequestHandler
@@ -1693,11 +1693,7 @@ class HarnessProcess:
         # every session of this process: a Host-global builtin pre_agent hook
         # hands it over.
         self.session_start_contexts = SessionStartContexts()
-        # Loaded once: a changed extension file needs a restart.
-        loaded, self.extension_issues = load_extensions(
-            VIBE_HOME.path / "extensions", VIBE_HOME.path / "extension-data"
-        )
-        self.extensions = ExtensionHost(loaded)
+        self.extensions = ExtensionHost.installed(VIBE_HOME.path)
         self.mcp_authentication = services.mcp_authentication
         self.mcp_catalog = MCPCatalogService(
             self.mcp_authentication,
@@ -3401,7 +3397,7 @@ class HarnessProcess:
                             else ()
                         ),
                         *_managed_config_issues(orchestrator),
-                        *self.extension_issues,
+                        *self.extensions.issues,
                         *plugin_hook_issues,
                         *(
                             unoffered_tools_issues(

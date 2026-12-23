@@ -159,6 +159,14 @@ class UtilityFeature(StrEnum):
 ACTIVE_MODEL_SELECTOR = "active"
 
 
+class ExtensionsConfig(BaseModel):
+    """The Python extensions; see ``docs/extensions.md``."""
+
+    model_config = _GROUP_CONFIG
+
+    disabled: list[str] = Field(default_factory=list)
+
+
 class UtilityModelsConfig(BaseModel):
     """Per-feature model aliases; empty means automatic selection."""
 

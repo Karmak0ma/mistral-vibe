@@ -12,19 +12,39 @@ that broke must not open the gate: the call is refused.
 
 Only the user's own folder is read. An extension runs with all of Vibe's rights,
 so a project's folder must not bring one along, trusted or not.
+
+``/reload`` replaces the extensions under sessions that are open. What Vibe holds of
+them must therefore never name one: the Runtime takes hook bindings and tool groups
+when a session opens and keeps them. So there is one binding for each event and one
+tool group, whatever is installed, and each looks the extensions up when it is used.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import suppress
+import contextvars
+from dataclasses import dataclass, field, replace
+import importlib
 import importlib.util
 import inspect
+import itertools
+import os
 from pathlib import Path
 import re
 import shutil
 import sys
+import threading
+import tomllib
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Final, cast
 from weakref import WeakMethod
@@ -82,7 +102,16 @@ if TYPE_CHECKING:
         HookHandlers,
     )
 
-EXTENSION_GROUP_PREFIX: Final = "extension_"
+# The one group with the tools of every extension.
+EXTENSION_GROUP: Final = "extensions"
+EXTENSION_INPUT_BINDING_ID: Final = "extensions:input"
+_HOOK_POINTS: Final = {
+    "input": "pre_agent_turn",
+    "tool_call": "pre_tool_call",
+    "tool_result": "post_tool_call",
+    "turn_end": "post_agent_turn",
+}
+_OFF_VARIABLE: Final = "VIBE_NO_EXTENSIONS"
 _STATE_DIRNAME: Final = "extensions"
 _MODULE_PREFIX: Final = "vibe_extension_"
 _NAME: Final = re.compile(r"[a-z][a-z0-9_]*")
@@ -90,7 +119,10 @@ _COMMAND_NAME: Final = re.compile(r"[a-z][a-z0-9_-]*")
 
 _HANDLER_TIMEOUT_S: Final = 15.0
 _COMMAND_TIMEOUT_S: Final = 60.0
-_TOOL_TIMEOUT_S: Final = 600.0
+
+# A module name for every load. The earlier version of an extension may still run,
+# and an import it makes late must find its own modules and not the new ones.
+_loads: Final = itertools.count()
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +158,6 @@ class _Running:
 
     api: ExtensionAPI
     context: SessionContext
-    root_session_id: str
     # What the user is told at the next model call.
     notices: list[str]
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -134,11 +165,66 @@ class _Running:
     fault_told: bool = False
 
 
+@dataclass(slots=True)
+class _Session:
+    """One open session or subagent."""
+
+    root_session_id: str
+    running: dict[str, _Running] = field(default_factory=dict)
+    # Apart from ``running``: a reloaded extension goes on with the same log. A
+    # session that is not saved has its entries nowhere else.
+    entries: dict[str, EntryLog] = field(default_factory=dict)
+
+
 class ExtensionHost:
-    def __init__(self, extensions: Sequence[ExtensionAPI] = ()) -> None:
+    def __init__(
+        self, extensions: Sequence[ExtensionAPI] = (), *, home: Path | None = None
+    ) -> None:
+        """Serve ``extensions``. ``reload`` reads those of ``home``, if given."""
         self._extensions = {api.name: api for api in extensions}
-        self._running: dict[str, dict[str, _Running]] = {}
+        self._home = home
+        self._reloading = asyncio.Lock()
+        self._sessions: dict[str, _Session] = {}
         self._lookups: list[WeakMethod[ExtensionSessionLookup]] = []
+        # Why some extensions were left out.
+        self.issues: list[ConfigIssue] = []
+
+    @classmethod
+    def installed(cls, home: Path) -> ExtensionHost:
+        """The host of the extensions in ``home``, the user's Vibe folder."""
+        if os.environ.get(_OFF_VARIABLE) or not (home / "extensions").is_dir():
+            return cls()
+        loaded, issues = _installed(home, {})
+        host = cls(loaded, home=home)
+        host.issues = issues
+        return host
+
+    async def reload(self) -> None:
+        """Load the extension files again, for every open session.
+
+        An extension whose new version does not load keeps running as it was.
+        """
+        home = self._home
+        if home is None:
+            return
+        async with self._reloading:
+            loaded, self.issues = await asyncio.to_thread(
+                _installed, home, dict(self._extensions)
+            )
+            # No await from here until the old ones are out: nothing may start
+            # work in a session for an extension that is about to go.
+            self._extensions = {api.name: api for api in loaded}
+            ended: list[_Running] = []
+            for session in self._sessions.values():
+                for name, running in list(session.running.items()):
+                    if self._extensions.get(name) is not running.api:
+                        ended.append(session.running.pop(name))
+            await self._end(ended, SessionEndEvent("reload"))
+
+    @property
+    def active(self) -> bool:
+        """Whether there are extensions, or a reload can bring some."""
+        return self._home is not None or bool(self._extensions)
 
     def serve(self, lookup: ExtensionSessionLookup) -> None:
         """Serve the sessions ``lookup`` knows too.
@@ -154,7 +240,15 @@ class ExtensionHost:
     @property
     def edits_context(self) -> bool:
         """Whether the model may be sent less than the session holds."""
-        return any("context" in api.handlers for api in self._extensions.values())
+        return self._handles("context")
+
+    @property
+    def edits_input(self) -> bool:
+        """Whether the model may be sent something else than the user typed."""
+        return self._handles("input")
+
+    def _handles(self, event: str) -> bool:
+        return any(event in api.handlers for api in self._extensions.values())
 
     @property
     def commands(self) -> list[Command]:
@@ -164,55 +258,56 @@ class ExtensionHost:
             for command in api.commands.values()
         ]
 
-    @property
-    def group_names(self) -> list[str]:
-        """The tool groups of :meth:`tool_groups`."""
-        return [
-            f"{EXTENSION_GROUP_PREFIX}{api.name}"
-            for api in self._extensions.values()
-            if api.tools
-        ]
-
     def tool_groups(self) -> list[RustToolGroupDefinition]:
         from mistralai_vibe_local_harness.protocol import (
             RustProvidedToolDefinition,
             RustToolGroupDefinition,
         )
 
-        return [
-            RustToolGroupDefinition(
-                name=f"{EXTENSION_GROUP_PREFIX}{api.name}",
-                description=f"Tools of the user's extension {api.name}.",
-                tools=[
-                    RustProvidedToolDefinition(
-                        # Core refuses the whole configuration over a tool named
-                        # like a built-in, and an author cannot know them all.
-                        name=f"{api.name}__{tool.name}",
-                        description=tool.description,
-                        input_schema=dict(tool.input_schema),
-                        exposure="direct",
-                    )
-                    for tool in api.tools.values()
-                ],
+        tools = [
+            RustProvidedToolDefinition(
+                # Core refuses the whole configuration over a tool named like a
+                # built-in, and an author cannot know them all.
+                name=f"{api.name}__{tool.name}",
+                description=tool.description,
+                input_schema=dict(tool.input_schema),
+                exposure="direct",
             )
             for api in self._extensions.values()
-            if api.tools
+            for tool in api.tools.values()
+        ]
+        if not tools:
+            return []
+        return [
+            RustToolGroupDefinition(
+                name=EXTENSION_GROUP,
+                description="Tools of the user's extensions.",
+                tools=tools,
+            )
         ]
 
     def tool_runner(self, session_id: str) -> ToolRunner:
         async def run(call: ToolCall) -> ToolOutcome:
-            api = self._extensions[call.group.removeprefix(EXTENSION_GROUP_PREFIX)]
-            tool = api.tools[call.tool.removeprefix(f"{api.name}__")]
+            # Names cannot hold two underscores in a row, so the first pair ends one.
+            owner, _, name = call.tool.partition("__")
+            api = self._extensions.get(owner)
+            tool = None if api is None else api.tools.get(name)
+            if api is None or tool is None:
+                # Another session's /reload removed it in the middle of this turn.
+                return ToolFailed("extension_failed", f"{call.tool} is gone")
             running = self._open(session_id, api)
             invocation = ToolInvocation(call.tool_call_id, dict(call.arguments))
             try:
-                text = await self._call(
-                    running, tool.run, invocation, timeout_s=_TOOL_TIMEOUT_S
+                text = await self._work(
+                    running, tool.run, invocation, timeout_s=tool.timeout_s
                 )
             except ToolError as error:
                 return ToolFailed(code="refused", message=str(error))
             except _HandlerError as error:
                 return ToolFailed(code="extension_failed", message=str(error))
+            finally:
+                # Whatever ended the call, a thread that still works on it can stop.
+                invocation.cancelled.set()
             if not isinstance(text, str):
                 message = f"{api.name}: the tool answered with no text"
                 return ToolFailed(code="extension_failed", message=message)
@@ -229,19 +324,23 @@ class ExtensionHost:
             if command is None:
                 continue
             running = self._open(session_id, api)
-            before, running.notices[:] = list(running.notices), []
+            # The user is waiting for this answer, so what the command notifies
+            # belongs to it and not to the next model call.
+            notices: list[str] = []
+            context = replace(running.context, notify=notices.append)
             try:
-                result = await self._call(
-                    running, command.run, args, timeout_s=_COMMAND_TIMEOUT_S
+                result = await self._work(
+                    running,
+                    command.run,
+                    args,
+                    timeout_s=_COMMAND_TIMEOUT_S,
+                    context=context,
                 )
                 if not isinstance(result, CommandResult):
                     raise _HandlerError(f"{api.name}: /{name} gave no CommandResult")
             except _FAULTS as error:
                 result = CommandResult(text=str(error))
-            # The user is waiting for this answer, so what the command notified
-            # belongs to it and not to the next model call.
-            text = "\n".join(filter(None, [*running.notices, result.text]))
-            running.notices[:] = before
+            text = "\n".join(filter(None, [*notices, result.text]))
             return CommandResult(text=text, prompt=result.prompt)
         return None
 
@@ -282,16 +381,20 @@ class ExtensionHost:
     async def end_session(self, root_session_id: str) -> None:
         """End a session and the subagents that ran under it."""
         ended = [
-            running
-            for of_session in self._running.values()
-            for running in of_session.values()
-            if running.root_session_id == root_session_id
+            session_id
+            for session_id, session in self._sessions.items()
+            if session.root_session_id == root_session_id
         ]
-        for running in ended:
-            self._running.pop(running.context.session_id, None)
-        for running in ended:
+        sessions = [self._sessions.pop(session_id) for session_id in ended]
+        running = [each for session in sessions for each in session.running.values()]
+        await self._end(running, SessionEndEvent("closed"))
+
+    async def _end(self, ended: Iterable[_Running], event: SessionEndEvent) -> None:
+        async def end(running: _Running) -> None:
             for handler in running.api.handlers.get("session_end", ()):
-                await self._ask(running, handler, SessionEndEvent())
+                await self._ask(running, handler, event)
+
+        await asyncio.gather(*map(end, ended))
 
     def copy_state(self, storage_root: str, source_id: str, fork_id: str) -> None:
         """Give a fork the saved entries of its source.
@@ -306,7 +409,7 @@ class ExtensionHost:
             pass
         except OSError:
             logger.warning("Could not copy extension state to a fork", exc_info=True)
-        self._running.pop(fork_id, None)
+        self._sessions.pop(fork_id, None)
 
     def hook_handlers(self) -> HookHandlers:
         """The Runtime's hook bodies, by the binding IDs of :meth:`hook_bindings`."""
@@ -315,22 +418,18 @@ class ExtensionHost:
             HookHandlers,
         )
 
-        def bodies(event: str, build: Callable[[ExtensionAPI], Any]) -> dict[str, Any]:
-            return {
-                _binding_id(api.name, event): build(api)
-                for api in self._extensions.values()
-                if event in api.handlers
-            }
-
+        if not self.active:
+            return HookHandlers()
         return HookHandlers(
-            pre_agent_turn=bodies("input", self._input_handler),
-            pre_tool_call=bodies("tool_call", self._tool_call_handler),
-            post_tool_call=bodies("tool_result", self._tool_result_handler),
+            pre_agent_turn={EXTENSION_INPUT_BINDING_ID: self._on_input},
+            pre_tool_call={_binding_id("tool_call"): self._on_tool_call},
+            post_tool_call={_binding_id("tool_result"): self._on_tool_result},
             # It never replaces the reply, which may therefore stream.
-            post_agent_turn=bodies(
-                "turn_end",
-                lambda api: AcceptOrRetryPostAgentHandler(self._turn_end_handler(api)),
-            ),
+            post_agent_turn={
+                _binding_id("turn_end"): AcceptOrRetryPostAgentHandler(
+                    self._on_turn_end
+                )
+            },
         )
 
     def hook_bindings(self, order: int) -> list[RustHarnessHookBinding]:
@@ -339,29 +438,28 @@ class ExtensionHost:
             RustHarnessHookBinding,
         )
 
-        points = {
-            "input": "pre_agent_turn",
-            "tool_call": "pre_tool_call",
-            "tool_result": "post_tool_call",
-            "turn_end": "post_agent_turn",
-        }
-        bound = [
-            (api.name, event, point)
-            for api in self._extensions.values()
-            for event, point in points.items()
-            if event in api.handlers
-        ]
+        if not self.active:
+            return []
         return [
             RustHarnessHookBinding.model_validate({
-                "id": _binding_id(name, event),
+                "id": _binding_id(event),
                 "point": point,
                 "order": order + index,
                 "selector": RustAlwaysHookSelector(),
             })
-            for index, (name, event, point) in enumerate(bound)
+            for index, (event, point) in enumerate(_HOOK_POINTS.items())
         ]
 
-    def _input_handler(self, api: ExtensionAPI) -> Any:
+    def _handlers(
+        self, session_id: str, event: str
+    ) -> Iterator[tuple[_Running, Callable[..., Any]]]:
+        for api in self._extensions.values():
+            for handler in api.handlers.get(event, ()):
+                yield self._open(session_id, api), handler
+
+    async def _on_input(
+        self, hook_input: RustPreAgentTurnHookInput, hook: HookContext
+    ) -> RustPreAgentTurnHookResult:
         from mistralai_vibe_local_harness.protocol import (
             RustHookSkip,
             RustPreAgentTurnContinue,
@@ -369,32 +467,26 @@ class ExtensionHost:
             RustTextContentBlock,
         )
 
-        async def handle(
-            hook_input: RustPreAgentTurnHookInput, hook: HookContext
-        ) -> RustPreAgentTurnHookResult:
-            content = list(hook_input.user_content)
-            # A Turn that starts on context has no message of the user's.
-            if hook_input.input_kind == "user":
-                running = self._open(hook.session_id, api)
-                for handler in api.handlers["input"]:
-                    event = InputEvent(_text(content))
-                    answer = await self._ask(
-                        running, handler, event, ReplaceText, Block
+        content = list(hook_input.user_content)
+        # A Turn that starts on context has no message of the user's.
+        if hook_input.input_kind == "user":
+            for running, handler in self._handlers(hook.session_id, "input"):
+                event = InputEvent(_text(content))
+                answer = await self._ask(running, handler, event, ReplaceText, Block)
+                if isinstance(answer, Block):
+                    reason = RustTextContentBlock(text=answer.reason)
+                    return RustPreAgentTurnHookResult(
+                        output=RustHookSkip(reason=[reason])
                     )
-                    if isinstance(answer, Block):
-                        reason = RustTextContentBlock(text=answer.reason)
-                        return RustPreAgentTurnHookResult(
-                            output=RustHookSkip(reason=[reason])
-                        )
-                    if isinstance(answer, ReplaceText):
-                        content = _with_text(content, answer.text)
-            return RustPreAgentTurnHookResult(
-                output=RustPreAgentTurnContinue(user_content=content)
-            )
+                if isinstance(answer, ReplaceText):
+                    content = _with_text(content, answer.text)
+        return RustPreAgentTurnHookResult(
+            output=RustPreAgentTurnContinue(user_content=content)
+        )
 
-        return handle
-
-    def _tool_call_handler(self, api: ExtensionAPI) -> Any:
+    async def _on_tool_call(
+        self, hook_input: RustPreToolCallHookInput, hook: HookContext
+    ) -> RustPreToolCallHookResult:
         from mistralai_vibe_local_harness.protocol import (
             RustHookSkip,
             RustPreToolCallContinue,
@@ -406,30 +498,26 @@ class ExtensionHost:
             block = RustTextContentBlock(text=reason)
             return RustPreToolCallHookResult(output=RustHookSkip(reason=[block]))
 
-        async def handle(
-            hook_input: RustPreToolCallHookInput, hook: HookContext
-        ) -> RustPreToolCallHookResult:
-            call = hook_input.tool_call
-            arguments = dict(call.call.arguments)
-            running = self._open(hook.session_id, api)
-            for handler in api.handlers["tool_call"]:
-                event = ToolCallEvent(_tool_name(call.call), call.call_id, arguments)
-                try:
-                    answer = await self._call(running, handler, event)
-                    _check(api, answer, ReplaceArguments, Block)
-                except _FAULTS as error:
-                    return refused(f"Refused, because its check failed. {error}")
-                if isinstance(answer, Block):
-                    return refused(answer.reason)
-                if isinstance(answer, ReplaceArguments):
-                    arguments = dict(answer.arguments)
-            return RustPreToolCallHookResult(
-                output=RustPreToolCallContinue(effective_arguments=arguments)
-            )
+        call = hook_input.tool_call
+        arguments = dict(call.call.arguments)
+        for running, handler in self._handlers(hook.session_id, "tool_call"):
+            event = ToolCallEvent(_tool_name(call.call), call.call_id, arguments)
+            try:
+                answer = await self._handle(running, handler, event)
+                _check(running.api, answer, ReplaceArguments, Block)
+            except _FAULTS as error:
+                return refused(f"Refused, because its check failed. {error}")
+            if isinstance(answer, Block):
+                return refused(answer.reason)
+            if isinstance(answer, ReplaceArguments):
+                arguments = dict(answer.arguments)
+        return RustPreToolCallHookResult(
+            output=RustPreToolCallContinue(effective_arguments=arguments)
+        )
 
-        return handle
-
-    def _tool_result_handler(self, api: ExtensionAPI) -> Any:
+    async def _on_tool_result(
+        self, hook_input: RustPostToolCallHookInput, hook: HookContext
+    ) -> RustPostToolCallHookResult:
         from mistralai.vibe.harness._tool_result_text import structured_content_text
 
         from mistralai_vibe_local_harness.protocol import (
@@ -438,82 +526,79 @@ class ExtensionHost:
             RustToolFailureResult,
         )
 
-        async def handle(
-            hook_input: RustPostToolCallHookInput, hook: HookContext
-        ) -> RustPostToolCallHookResult:
-            call, result = hook_input.tool_call, hook_input.tool_result
-            running = self._open(hook.session_id, api)
-            for handler in api.handlers["tool_result"]:
-                text = _text(result.content)
-                # What the model reads of a result that has no content.
-                if not text and result.structured_content is not None:
-                    text = structured_content_text(result.structured_content)
-                failure = result if isinstance(result, RustToolFailureResult) else None
-                if failure is not None and not text:
-                    text = failure.error.message
-                event = ToolResultEvent(
-                    name=_tool_name(call.call),
-                    call_id=call.call_id,
-                    arguments=dict(call.call.arguments),
-                    text=text,
-                    failed=failure is not None,
-                )
-                answer = await self._ask(running, handler, event, ReplaceText)
-                if answer is None:
-                    continue
-                content = _with_text(result.content, answer.text)
-                result = result.model_copy(update={"content": content})
-            return RustPostToolCallHookResult(
-                output=RustPostToolCallOutput(tool_result=result)
+        call, result = hook_input.tool_call, hook_input.tool_result
+        for running, handler in self._handlers(hook.session_id, "tool_result"):
+            text = _text(result.content)
+            # What the model reads of a result that has no content.
+            if not text and result.structured_content is not None:
+                text = structured_content_text(result.structured_content)
+            failure = result if isinstance(result, RustToolFailureResult) else None
+            if failure is not None and not text:
+                text = failure.error.message
+            event = ToolResultEvent(
+                name=_tool_name(call.call),
+                call_id=call.call_id,
+                arguments=dict(call.call.arguments),
+                text=text,
+                failed=failure is not None,
             )
+            answer = await self._ask(running, handler, event, ReplaceText)
+            if answer is None:
+                continue
+            content = _with_text(result.content, answer.text)
+            result = result.model_copy(update={"content": content})
+        return RustPostToolCallHookResult(
+            output=RustPostToolCallOutput(tool_result=result)
+        )
 
-        return handle
-
-    def _turn_end_handler(self, api: ExtensionAPI) -> Any:
+    async def _on_turn_end(
+        self, hook_input: RustCompletionHookInput, hook: HookContext
+    ) -> RustPostAgentTurnHookResult:
         from mistralai_vibe_local_harness.protocol import (
             RustAcceptCandidate,
             RustCompletionHookAccept,
             RustPostAgentTurnHookResult,
         )
 
-        async def handle(
-            hook_input: RustCompletionHookInput, hook: HookContext
-        ) -> RustPostAgentTurnHookResult:
-            running = self._open(hook.session_id, api)
-            event = TurnEndEvent(_text(hook_input.candidate.message.content))
-            for handler in api.handlers["turn_end"]:
-                await self._ask(running, handler, event)
-            return RustPostAgentTurnHookResult(
-                output=RustCompletionHookAccept(acceptance=RustAcceptCandidate())
-            )
-
-        return handle
+        event = TurnEndEvent(_text(hook_input.candidate.message.content))
+        for running, handler in self._handlers(hook.session_id, "turn_end"):
+            await self._ask(running, handler, event)
+        return RustPostAgentTurnHookResult(
+            output=RustCompletionHookAccept(acceptance=RustAcceptCandidate())
+        )
 
     def _open(self, session_id: str, api: ExtensionAPI) -> _Running:
-        of_session = self._running.setdefault(session_id, {})
-        running = of_session.get(api.name)
-        if running is None:
-            lookups = [lookup for method in self._lookups if (lookup := method())]
-            found = (lookup(session_id) for lookup in lookups)
-            facts = next((facts for facts in found if facts is not None), None)
-            if facts is None:
-                raise RuntimeError(f"session {session_id} is not open")
+        session = self._sessions.get(session_id)
+        running = None if session is None else session.running.get(api.name)
+        if running is not None and running.api is api:
+            return running
+        lookups = [lookup for method in self._lookups if (lookup := method())]
+        found = (lookup(session_id) for lookup in lookups)
+        facts = next((facts for facts in found if facts is not None), None)
+        if facts is None:
+            raise RuntimeError(f"session {session_id} is not open")
+        if session is None:
+            session = self._sessions[session_id] = _Session(facts.root_session_id)
+        entries = session.entries.get(api.name)
+        if entries is None:
             folder = unified_session_dir(facts.storage_root, session_id)
             path = folder / _STATE_DIRNAME / f"{api.name}.jsonl"
-            notices: list[str] = []
-            running = of_session[api.name] = _Running(
-                api,
-                SessionContext(
-                    session_id=session_id,
-                    cwd=facts.cwd,
-                    is_subagent=facts.root_session_id != session_id,
-                    state={},
-                    entries=EntryLog(path if facts.persistent else None),
-                    notify=notices.append,
-                ),
-                facts.root_session_id,
-                notices,
-            )
+            entries = EntryLog(path if facts.persistent else None)
+            session.entries[api.name] = entries
+        notices: list[str] = []
+        context = SessionContext(
+            session_id=session_id,
+            cwd=facts.cwd,
+            is_subagent=facts.root_session_id != session_id,
+            state={},
+            entries=entries,
+            notify=notices.append,
+        )
+        running = _Running(api, context, notices)
+        # A handler that was already on its way during a reload finishes with the
+        # old version. It must not take the place of the new one.
+        if self._extensions.get(api.name) is api:
+            session.running[api.name] = running
         return running
 
     async def _ask[T](
@@ -525,7 +610,7 @@ class ExtensionHost:
     ) -> T | None:
         """The handler's answer; None too when it failed, which the user is told."""
         try:
-            answer = await self._call(running, handler, event)
+            answer = await self._handle(running, handler, event)
             _check(running.api, answer, *kinds)
         except _FAULTS as error:
             if not running.fault_told:
@@ -534,46 +619,111 @@ class ExtensionHost:
             return None
         return answer
 
-    async def _call(
+    async def _handle(
+        self, running: _Running, handler: Callable[..., Any], event: Any
+    ) -> Any:
+        """Run an event handler, never two at once in one session."""
+        async with running.lock:
+            await _start(running)
+            return await _invoke(
+                running.api, handler, event, running.context, _HANDLER_TIMEOUT_S
+            )
+
+    async def _work(
         self,
         running: _Running,
-        handler: Callable[..., Any],
-        event: Any,
+        function: Callable[..., Any],
+        argument: Any,
         *,
-        timeout_s: float = _HANDLER_TIMEOUT_S,
+        timeout_s: float | None,
+        context: SessionContext | None = None,
     ) -> Any:
+        """Run a tool or a command.
+
+        Beside everything else: one that waits for something must not hold up the
+        tool or the command that would end the wait.
+        """
         async with running.lock:
-            if not running.started:
-                running.started = True
-                for start in running.api.handlers.get("session_start", ()):
-                    await _invoke(running, start, SessionStartEvent(), timeout_s)
-            return await _invoke(running, handler, event, timeout_s)
+            await _start(running)
+        return await _invoke(
+            running.api, function, argument, context or running.context, timeout_s
+        )
+
+
+async def _start(running: _Running) -> None:
+    if running.started:
+        return
+    running.started = True
+    for handler in running.api.handlers.get("session_start", ()):
+        await _invoke(
+            running.api,
+            handler,
+            SessionStartEvent(),
+            running.context,
+            _HANDLER_TIMEOUT_S,
+        )
 
 
 async def _invoke(
-    running: _Running, handler: Callable[..., Any], event: Any, timeout_s: float
+    api: ExtensionAPI,
+    function: Callable[..., Any],
+    argument: Any,
+    context: SessionContext,
+    timeout_s: float | None,
 ) -> Any:
+    cap = asyncio.timeout(timeout_s)
     try:
-        async with asyncio.timeout(timeout_s):
-            # A thread cannot be stopped: past its time a plain function goes on
-            # alone, and its answer is dropped.
+        async with cap:
             answer = (
-                handler(event, running.context)
-                if inspect.iscoroutinefunction(handler)
-                else await asyncio.to_thread(handler, event, running.context)
+                function(argument, context)
+                if inspect.iscoroutinefunction(function)
+                else await _in_thread(function, argument, context)
             )
             return await cast("Awaitable[Any]", answer) if _waits(answer) else answer
     except ToolError:
         raise
-    except TimeoutError as error:
-        raise _HandlerError(
-            f"{running.api.name}: no answer within {timeout_s:.0f} s"
-        ) from error
-    except Exception as error:
-        logger.warning("Extension %s failed", running.api.name, exc_info=True)
-        raise _HandlerError(
-            f"{running.api.name}: {type(error).__name__}: {error}"
-        ) from error
+    # SystemExit too: from a task it would end the whole process.
+    except (Exception, SystemExit) as error:
+        if cap.expired():
+            message = f"{api.name}: no answer within {timeout_s:.0f} s"
+            raise _HandlerError(message) from error
+        logger.warning("Extension %s failed", api.name, exc_info=True)
+        message = f"{api.name}: {type(error).__name__}: {error}"
+        raise _HandlerError(message) from error
+
+
+async def _in_thread(function: Callable[..., Any], *args: Any) -> Any:
+    """Run ``function`` on a thread of its own.
+
+    Not ``asyncio.to_thread``: its few threads serve the whole app server, which
+    would stop when extension tools that wait had taken them all. And a process
+    waits for those threads at its end, while a daemon thread just stops. A thread
+    cannot be interrupted: a cancelled call leaves it running and drops its answer.
+    """
+    loop = asyncio.get_running_loop()
+    answered: asyncio.Future[Any] = loop.create_future()
+    variables = contextvars.copy_context()
+
+    def settle(answer: Any, error: BaseException | None) -> None:
+        if answered.done():
+            return
+        if error is None:
+            answered.set_result(answer)
+        else:
+            answered.set_exception(error)
+
+    def run() -> None:
+        answer, error = None, None
+        try:
+            answer = variables.run(function, *args)
+        except BaseException as raised:
+            error = raised
+        # The loop is closed when Vibe ended first.
+        with suppress(RuntimeError):
+            loop.call_soon_threadsafe(settle, answer, error)
+
+    threading.Thread(target=run, name="vibe-extension", daemon=True).start()
+    return await answered
 
 
 def _waits(answer: object) -> bool:
@@ -585,8 +735,8 @@ def _check(api: ExtensionAPI, answer: object, *kinds: type) -> None:
         raise _HandlerError(f"{api.name}: a handler answered {type(answer).__name__}")
 
 
-def _binding_id(name: str, event: str) -> str:
-    return f"extension:{name}:{event}"
+def _binding_id(event: str) -> str:
+    return f"extensions:{event}"
 
 
 def _tool_name(call: Any) -> str:
@@ -613,27 +763,64 @@ def _with_text(
     return [RustTextContentBlock(text=text), *others]
 
 
-def load_extensions(
-    folder: Path, data_root: Path
+def _installed(
+    home: Path, earlier: Mapping[str, ExtensionAPI]
 ) -> tuple[list[ExtensionAPI], list[ConfigIssue]]:
-    """The extensions in ``folder``, and why others were left out."""
+    disabled, problems = _disabled(home / "config.toml")
+    loaded, more = load_extensions(
+        home / "extensions", home / "extension-data", disabled=disabled, earlier=earlier
+    )
+    return loaded, [*problems, *more]
+
+
+def _disabled(config: Path) -> tuple[Collection[str], list[ConfigIssue]]:
+    """The names under ``disabled`` of ``[extensions]``.
+
+    Read from the user's own file and not from the merged configuration, to which a
+    project adds: it could turn off an extension that guards the user's files.
+    """
+    try:
+        with config.open("rb") as file:
+            document = tomllib.load(file)
+    except (OSError, tomllib.TOMLDecodeError):
+        # Vibe reports a file it cannot read.
+        return (), []
+    names = document.get("extensions", {})
+    names = names.get("disabled", []) if isinstance(names, dict) else None
+    if isinstance(names, list) and all(isinstance(name, str) for name in names):
+        return names, []
+    message = "extensions.disabled must be a list of names; no extension is disabled"
+    return (), [ConfigIssue(file=str(config), message=message)]
+
+
+def load_extensions(
+    folder: Path,
+    data_root: Path,
+    *,
+    disabled: Collection[str] = (),
+    earlier: Mapping[str, ExtensionAPI] | None = None,
+) -> tuple[list[ExtensionAPI], list[ConfigIssue]]:
+    """The extensions in ``folder``, and why others were left out.
+
+    One that does not load goes on as in ``earlier``, if it is there.
+    """
     if not folder.is_dir():
         return [], []
+    # Python remembers the files of a folder, and one may be new.
+    importlib.invalidate_caches()
     loaded: list[ExtensionAPI] = []
     problems: list[ConfigIssue] = []
     commands: set[str] = set()
     for path in sorted(folder.iterdir()):
-        if path.name.startswith(("_", ".")):
+        name = path.stem
+        if path.name.startswith(("_", ".")) or name in disabled:
             continue
         source = path / "__init__.py" if path.is_dir() else path
         if source.suffix != ".py" or not source.is_file():
             continue
-        name = path.stem
         try:
             api = _load(name, source, data_root / name)
-            taken = commands & api.commands.keys()
-            if taken:
-                raise ExtensionLoadError(f"/{min(taken)} is another extension's")
+            _require_free(api, commands)
         # The module is the user's code and can raise anything, SystemExit too.
         except (Exception, SystemExit) as error:
             logger.warning("Extension %s did not load", source, exc_info=True)
@@ -643,11 +830,22 @@ def load_extensions(
                 else f"{type(error).__name__}: {error}"
             )
             message = f"The extension {name} did not load: {detail}"
+            api = (earlier or {}).get(name)
+            if api is not None and not commands & api.commands.keys():
+                message += " (its earlier version goes on)"
+            else:
+                api = None
             problems.append(ConfigIssue(file=str(source), message=message))
-            continue
-        commands |= api.commands.keys()
-        loaded.append(api)
+        if api is not None:
+            commands |= api.commands.keys()
+            loaded.append(api)
     return loaded, problems
+
+
+def _require_free(api: ExtensionAPI, commands: Collection[str]) -> None:
+    for name in sorted(api.commands):
+        if name in commands:
+            raise ExtensionLoadError(f"/{name} is another extension's")
 
 
 def _load(name: str, source: Path, data_dir: Path) -> ExtensionAPI:
@@ -655,7 +853,7 @@ def _load(name: str, source: Path, data_dir: Path) -> ExtensionAPI:
         raise ExtensionLoadError(
             "its name must be lowercase letters, digits and single underscores"
         )
-    module = _import(f"{_MODULE_PREFIX}{name}", source)
+    module = _import(f"{_MODULE_PREFIX}{next(_loads)}_{name}", source)
     register: Any = getattr(module, "extension", None)
     if not callable(register):
         raise ExtensionLoadError("it has no function named extension")
@@ -695,7 +893,8 @@ def _import(module_name: str, source: Path) -> ModuleType:
 
 
 __all__ = [
-    "EXTENSION_GROUP_PREFIX",
+    "EXTENSION_GROUP",
+    "EXTENSION_INPUT_BINDING_ID",
     "ExtensionHost",
     "ExtensionSessionFacts",
     "ExtensionSessionLookup",

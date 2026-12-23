@@ -4,7 +4,9 @@ reach it from a real session is in ``tests/e2e/test_programmatic_extension.py``.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+import threading
 
 import pytest
 
@@ -16,17 +18,21 @@ from mistralai_vibe_local_harness.protocol import (
 )
 from mistralai_vibe_local_harness.vibe import ContextProjectionRequest
 from vibe.app_server._extension_host import (
+    EXTENSION_GROUP,
     ExtensionHost,
     ExtensionSessionFacts,
     load_extensions,
 )
+from vibe.app_server._tool_calls import ToolCall, ToolFailed, ToolSucceeded
 from vibe.extensions import (
     CommandResult,
     ContextEvent,
     EditMessages,
     ExtensionAPI,
     SessionContext,
+    Tool,
     ToolCallEvent,
+    ToolInvocation,
 )
 
 _MESSAGES = [
@@ -132,7 +138,7 @@ async def test_a_failing_guard_refuses_the_tool_call(tmp_path: Path) -> None:
     sessions = _Sessions(tmp_path)
     host = ExtensionHost([api])
     host.serve(sessions.facts)
-    handler = host.hook_handlers().pre_tool_call["extension:guard:tool_call"]
+    handler = host.hook_handlers().pre_tool_call["extensions:tool_call"]
 
     class Hook:
         session_id = "one"
@@ -198,3 +204,133 @@ async def test_a_command_answers_with_what_it_notified(tmp_path: Path) -> None:
 
     assert answer == CommandResult(text="one moment\nhello Ada", prompt="Say hello.")
     assert await host.run_command("one", "unknown", "") is None
+
+
+def _call(tool: str) -> ToolCall:
+    return ToolCall(
+        invocation_id=tool,
+        tool_call_id=tool,
+        turn_id="turn",
+        group=EXTENSION_GROUP,
+        tool=tool,
+    )
+
+
+@pytest.mark.asyncio
+async def test_tools_run_side_by_side_and_learn_that_they_were_cancelled(
+    tmp_path: Path,
+) -> None:
+    api = ExtensionAPI("jobs", tmp_path)
+    released = asyncio.Event()
+    stopped: list[str] = []
+    looked = threading.Event()
+
+    async def wait(call: ToolInvocation, session: SessionContext) -> str:
+        await released.wait()
+        return "released"
+
+    async def release(call: ToolInvocation, session: SessionContext) -> str:
+        released.set()
+        return "done"
+
+    async def sleep(call: ToolInvocation, session: SessionContext) -> str:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            stopped.append("async")
+            raise
+        return ""
+
+    def work(call: ToolInvocation, session: SessionContext) -> str:
+        if call.cancelled.wait(60):
+            stopped.append("thread")
+            looked.set()
+        return ""
+
+    for tool in (wait, release, sleep, work):
+        api.register_tool(Tool(tool.__name__, "", {}, tool, timeout_s=None))
+    sessions = _Sessions(tmp_path)
+    host = ExtensionHost([api])
+    host.serve(sessions.facts)
+    run = host.tool_runner("one")
+
+    async with asyncio.timeout(30):
+        waiting = asyncio.ensure_future(run(_call("jobs__wait")))
+        await asyncio.sleep(0)
+        assert await run(_call("jobs__release")) == ToolSucceeded(text="done")
+        assert await waiting == ToolSucceeded(text="released")
+
+        interrupted = [
+            asyncio.ensure_future(run(_call(f"jobs__{name}")))
+            for name in ("sleep", "work")
+        ]
+        await asyncio.sleep(0.1)
+        for task in interrupted:
+            task.cancel()
+        await asyncio.gather(*interrupted, return_exceptions=True)
+        await asyncio.to_thread(looked.wait, 30)
+
+    assert sorted(stopped) == ["async", "thread"]
+
+
+_NOTES = """
+from vibe.extensions import Tool
+
+def extension(vibe):
+    def version(call, session):
+        session.entries.append({{"by": "{version}"}}, call_id=call.call_id)
+        return "{version} " + str([e.data["by"] for e in session.entries.entries()])
+    vibe.register_tool(Tool("version", "", {{}}, version))
+
+    @vibe.on("context")
+    def context(event, session):
+        pass
+
+    @vibe.on("session_end")
+    def end(event, session):
+        with open(session.cwd / "ended.txt", "a") as file:
+            file.write("{version} " + event.reason + "\\n")
+"""
+
+
+@pytest.mark.asyncio
+async def test_a_reload_replaces_extensions_under_an_open_session(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "extensions"
+    folder.mkdir()
+    notes, extra = folder / "notes.py", folder / "extra.py"
+    notes.write_text(_NOTES.format(version="first"))
+    host = ExtensionHost.installed(tmp_path)
+    sessions = _Sessions(tmp_path)
+    host.serve(sessions.facts)
+    run = host.tool_runner("one")
+    await _project(host, _MESSAGES)
+    first = await run(_call("notes__version"))
+
+    notes.write_text("this is not Python")
+    extra.write_text(_NOTES.format(version="extra"))
+    await host.reload()
+    kept = await run(_call("notes__version"))
+    added = await run(_call("extra__version"))
+    problems = [issue.message for issue in host.issues]
+
+    notes.write_text(_NOTES.format(version="second"))
+    (tmp_path / "config.toml").write_text('[extensions]\ndisabled = ["extra"]\n')
+    await host.reload()
+    second = await run(_call("notes__version"))
+    disabled = await run(_call("extra__version"))
+    await host.end_session("one")
+
+    assert first == ToolSucceeded(text="first ['first']")
+    assert kept == ToolSucceeded(text="first ['first', 'first']")
+    assert added == ToolSucceeded(text="extra ['extra']")
+    assert len(problems) == 1 and "its earlier version goes on" in problems[0]
+    assert second == ToolSucceeded(text="second ['first', 'first', 'second']")
+    assert isinstance(disabled, ToolFailed)
+    assert host.issues == []
+    assert sorted((tmp_path / "ended.txt").read_text().splitlines()) == [
+        "extra reload",
+        "first reload",
+        "second closed",
+    ]

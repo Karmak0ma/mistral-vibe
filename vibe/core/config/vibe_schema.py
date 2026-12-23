@@ -81,6 +81,7 @@ from vibe.core.config.models import (
     THINKING_LEVELS,
     ConnectorConfig,
     ExperimentsConfig,
+    ExtensionsConfig,
     MCPServer,
     MissingAPIKeyError,
     ModelConfig,
@@ -1693,6 +1694,15 @@ class VibeConfigSchema(ConfigSchema):  # noqa: PLR0904 - the effective config re
             "Offer the agent background processes (tools.process in "
             "run_typescript). Off, commands only run to completion in the "
             "foreground."
+        ),
+    )
+    # Declared so that it is a known setting. The extension host reads the user's
+    # config.toml itself: a project must not turn an extension off.
+    extensions: Annotated[ExtensionsConfig, WithShallowMerge()] = Field(
+        default_factory=ExtensionsConfig,
+        description=(
+            "Python extensions in ~/.vibe/extensions: 'disabled' names those not to"
+            " load. Only your config.toml sets it; a project's cannot."
         ),
     )
     enable_subagents: Annotated[bool, WithReplaceMerge()] = Field(

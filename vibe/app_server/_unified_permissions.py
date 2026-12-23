@@ -59,7 +59,7 @@ from vibe.app_server._client_provided_tools import (
     ClientToolPermissionContext,
 )
 from vibe.app_server._cron import CRON_TOOL_NAME
-from vibe.app_server._extension_host import EXTENSION_GROUP_PREFIX
+from vibe.app_server._extension_host import EXTENSION_GROUP
 from vibe.app_server._git_hold import git_hold
 from vibe.app_server._pr_archive_on_merge import SET_PR_ARCHIVE_ON_MERGE_TOOL_NAME
 from vibe.app_server._pr_attach import (
@@ -2088,7 +2088,7 @@ class UnifiedPermissionResolver:
             self._provided_names.runs_unasked_on_client(route)
             or route in _PINNED_ALLOWED
             # The user's own extensions, on the direct path registered as `allow`.
-            or route.startswith(EXTENSION_GROUP_PREFIX)
+            or route.startswith(f"{EXTENSION_GROUP}.")
         ):
             return PermissionOutcome(decision="allow")
         return self.resolve_provided_tool_name(self._provided_names.resolve(route))

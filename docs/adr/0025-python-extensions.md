@@ -25,6 +25,12 @@ only module that knows both the API and the Runtime. Its contract is
   to configure Vibe is not consent to run its code in this process.
 - **Faults stay local.** A module that does not load is reported and left out. A
   handler that fails is passed over, except a `tool_call` check, which refuses.
+- **Replaceable under open sessions.** `/reload` swaps the extensions. The Runtime
+  keeps a session's hook bindings and tool routes from the moment it opens, so these
+  are fixed: one binding for each event and one tool group. Each looks the extensions
+  up when it is used.
+- **Only handlers take turns.** Tools and commands run side by side, or a tool that
+  waits would hold up the one that ends the wait.
 - **Core compacts by reported size** when a request may be smaller than the
   history (`requests_projected`).
 

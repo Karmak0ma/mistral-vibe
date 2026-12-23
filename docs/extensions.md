@@ -13,8 +13,19 @@ request, or several of these parts with shared state.
 
 Put a file `<name>.py`, or a folder `<name>` with an `__init__.py`, in
 `~/.vibe/extensions`. The name is lowercase letters, digits and single
-underscores. Files that start with `_` or `.` are skipped. Restart Vibe after a
-change. Delete the file to remove the extension.
+underscores. Files that start with `_` or `.` are skipped. `/reload` loads the files
+again, for every open session: changed, new and deleted ones. Vibe looks for the
+folder when it starts, so restart it after you create the folder.
+
+To keep an extension but not load it, name it in `~/.vibe/config.toml` and `/reload`.
+A project's configuration cannot do this.
+
+```toml
+[extensions]
+disabled = ["name"]
+```
+
+If an extension breaks the start of Vibe, start it with `VIBE_NO_EXTENSIONS=1`.
 
 **An extension has all the rights of Vibe itself**: your files, your keys, your
 network. Vibe asks nothing before it runs one, also not before its tools run.
@@ -22,7 +33,7 @@ Install only code you have read. A project folder cannot bring extensions, even
 when you trust it.
 
 An extension that does not load is left out and reported at the start of the
-session. Its imports come from Vibe's own Python: it can use the standard library
+session or by `/reload`, where the version that ran before goes on. Its imports come from Vibe's own Python: it can use the standard library
 and what Vibe ships.
 
 ## Shape
@@ -50,13 +61,13 @@ def extension(vibe: ExtensionAPI) -> None:
     vibe.register_command(Command("hello", "Says hello", hello, argument_hint="[name]"))
 ```
 
-Vibe calls `extension` once per process. One process serves many sessions, and
+Vibe calls `extension` when it starts and at every `/reload`. One process serves many sessions, and
 subagents are sessions too, so nothing of one session may be kept in a module
 variable. Use `session.state` for memory and `session.entries` for disk.
 
 The model knows the tool as `<extension>__<name>`, here `demo__count_words`. A tool
-raises `ToolError` to refuse a call; the model reads the message. A command runs at
-once, also while the agent works. Its `text` is shown to the user. Its `prompt`, if
+raises `ToolError` to refuse a call; the model reads the message. A tool has
+`timeout_s=600` seconds; `None` removes the limit. A command runs at once, also while the agent works. Its `text` is shown to the user. Its `prompt`, if
 any, is sent to the model as the user's next message. A built-in command of the
 same name wins.
 
@@ -73,17 +84,36 @@ Register a handler with `@vibe.on("<event>")`. It gets the event and the session
 | `tool_call` | Before a tool runs | `ReplaceArguments`, `Block` |
 | `tool_result` | Before the model reads a result | `ReplaceText` |
 | `turn_end` | The last reply of a turn | |
-| `session_end` | The session closed | |
+| `session_end` | The session closed, or `/reload` replaces the extension; see `reason` | |
 
 Several handlers of one event run in the order they were registered, and
 extensions in the order of their names, after the user's hooks. An extension can
 have one `context` handler. `input`, `tool_call`, `tool_result` and `turn_end` see
 tools by their qualified name, such as `file_system.bash`.
 
+`turn_end` does not come for a turn that the user interrupted.
+
+While a shell command runs, the terminal shows its output as it comes. `tool_result`
+changes what the model reads, not what the user saw.
+
+## What runs at the same time
+
 A plain function runs on a thread, so it may block. An `async` function runs on the
-event loop that every session shares, so it must not. Handlers of one extension
-never run at the same time for one session, unless one ran out of time and its
-thread could not be stopped.
+event loop that every session shares, so it must not.
+
+Event handlers of one extension never run at the same time for one session, unless
+one ran out of time and its thread could not be stopped. Tools and commands do run
+at the same time, beside each other and beside the handlers. Guard what they share
+in `session.state` with a lock. `session.entries` guards itself.
+
+When the user interrupts the turn, or the time is up, an `async` tool gets
+`asyncio.CancelledError`. A thread cannot be stopped, so a plain tool that takes long
+has to look at `call.cancelled`, a `threading.Event`:
+
+```python
+while not call.cancelled.wait(1):
+    ...
+```
 
 ## Editing what the model is sent
 
@@ -123,7 +153,9 @@ and not by the size of the history.
 
 ## State
 
-`session.state` is a dictionary in memory, dropped when the session closes.
+`session.state` is a dictionary in memory, dropped when the session closes and at
+`/reload`. What the extension started on its own, such as a task or a thread, goes on
+until its `session_end` handler stops it.
 
 `session.entries` is saved in the session's folder. An entry is a JSON object that
 is pinned to a place in the conversation: to the last message, or with
@@ -146,7 +178,7 @@ command's answer.
   once per session, and the log has the details.
 - `tool_call` is the exception. A check that failed must not let the call through,
   so the call is refused.
-- A tool has 600 seconds and a command 60.
+- A command has 60 seconds.
 - `context` that fails 3 times in a row rests until the next turn.
 - An extension that ends the process, blocks the event loop or leaks memory does so
   for every session of the process. Vibe cannot prevent that.

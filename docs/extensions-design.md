@@ -1,7 +1,7 @@
 # Design: extensions, version 2 (stages 1 to 3)
 
-Status: for review. Nothing in this document is built, except the parts named as
-existing. The contract of what exists is [extensions.md](extensions.md).
+Status: stage 1 is built, stages 2 and 3 are not. The contract of what exists is
+[extensions.md](extensions.md).
 
 Goal: extensions in this personal fork that can do what the owner's pi extensions
 do. The stages are:
@@ -63,9 +63,11 @@ when they run. Today they are built from the extensions loaded at start.
 
 `session.state` is lost on a reload. `session.entries` is on disk and stays.
 
-**Risk to test first:** `requests_projected` is a Core setting, and Core may read it
-only when a session is built. If so, it is set for every session as soon as the
-extensions folder exists.
+Tools have the same problem as handlers, and the same answer: one tool group for all
+extensions, which exists as soon as the extensions folder does.
+
+The risk that Core takes `requests_projected` only when a session is built was
+checked: Core accepts new settings and tools for an open session.
 
 ### Settings
 
@@ -74,7 +76,7 @@ extensions folder exists.
 ```toml
 [extensions]
 disabled = ["name"]
-disabled_in_subagents = ["name"]
+disabled_in_subagents = ["name"]  # stage 3
 ```
 
 A subagent in a Herdr pane is a full `vibe` process with the same Vibe home, so it

@@ -24,6 +24,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import threading
 import time
 from typing import Any
 
@@ -77,6 +78,8 @@ class EntryLog:
     def __init__(self, path: Path | None) -> None:
         """Read ``path``; None keeps the entries in memory."""
         self._path = path
+        # Tools and commands of one session run at the same time.
+        self._lock = threading.RLock()
         self._stored: list[dict[str, Any]] = []
         self._seen: dict[str, float] = {}
         self._names: list[str] = []
@@ -106,15 +109,16 @@ class EntryLog:
 
     def show(self, messages: Sequence[Message]) -> None:
         """Take ``messages`` as the conversation from now on."""
-        self._names = message_names(messages)
-        self._callers = _callers(messages)
-        # A request is only made once every tool call has ended. A call that
-        # these messages do not have was rewound: its entries must not stay.
-        self._running.clear()
-        now = time.time()
-        unseen = [name for name in self._names if name not in self._seen]
-        self._seen.update(dict.fromkeys(unseen, now))
-        self._write([{"seen": name, "at": now} for name in unseen])
+        with self._lock:
+            self._names = message_names(messages)
+            self._callers = _callers(messages)
+            # A request is only made once every tool call has ended. A call that
+            # these messages do not have was rewound: its entries must not stay.
+            self._running.clear()
+            now = time.time()
+            unseen = [name for name in self._names if name not in self._seen]
+            self._seen.update(dict.fromkeys(unseen, now))
+            self._write([{"seen": name, "at": now} for name in unseen])
 
     @property
     def names(self) -> Sequence[str]:
@@ -123,11 +127,13 @@ class EntryLog:
 
     def entries(self) -> list[Entry]:
         """The entries that belong to the conversation, in its order."""
-        return self._belonging(self._names, self._callers, self._running)
+        with self._lock:
+            return self._belonging(self._names, self._callers, self._running)
 
     def view(self, messages: Sequence[Message]) -> list[Entry]:
         """The entries that belong to ``messages``. Changes and stores nothing."""
-        return self._belonging(message_names(messages), _callers(messages), set())
+        with self._lock:
+            return self._belonging(message_names(messages), _callers(messages), set())
 
     def _belonging(
         self, names: Sequence[str], callers: Mapping[str, int], running: set[str]
@@ -155,17 +161,18 @@ class EntryLog:
         call_id: str | None = None,
     ) -> None:
         """Store ``data`` after message ``after`` (the last), or for a running call."""
-        item: dict[str, Any] = {"data": data, "at": time.time()}
-        if call_id is not None:
-            item["call"] = call_id
-            if call_id not in self._callers:
-                self._running.add(call_id)
-        elif self._names:
-            item["after"] = self._names[-1 if after is None else after]
-        else:
-            raise ValueError("an entry needs a conversation to belong to")
-        self._stored.append(item)
-        self._write([item])
+        with self._lock:
+            item: dict[str, Any] = {"data": data, "at": time.time()}
+            if call_id is not None:
+                item["call"] = call_id
+                if call_id not in self._callers:
+                    self._running.add(call_id)
+            elif self._names:
+                item["after"] = self._names[-1 if after is None else after]
+            else:
+                raise ValueError("an entry needs a conversation to belong to")
+            self._stored.append(item)
+            self._write([item])
 
     def seen_at(self, index: int) -> float:
         """When message ``index`` was first shown. Vibe's messages carry no date."""

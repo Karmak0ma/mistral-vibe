@@ -146,7 +146,13 @@ pub const RELOADED_MESSAGE: &str =
     "Configuration reloaded (includes agent instructions and skills).";
 
 pub fn reload_result(value: Value) -> CommandEvent {
-    let text = RELOADED_MESSAGE.to_owned();
+    let mut text = RELOADED_MESSAGE.to_owned();
+    // The user reloads to see a fix land: say what is still left out, as startup does.
+    let snapshot = crate::server::RuntimeSnapshot::read(&value).unwrap_or_default();
+    for issue in snapshot.issues {
+        text.push('\n');
+        text.push_str(&issue.message);
+    }
     match value.get("runtime") {
         // Keep the `{runtime: ...}` wrapper `apply_runtime_value` reads.
         Some(_) => CommandEvent::Runtime(value, text),
