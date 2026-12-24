@@ -16,7 +16,11 @@ from typing import Final, Protocol, assert_never
 from uuid import uuid4
 
 from vibe.app_server.protocol import (
+    ExtensionCardRowView,
+    ExtensionCardView,
+    ExtensionDiffView,
     ExtensionLineView,
+    ExtensionMarkdownView,
     ExtensionMeterView,
     ExtensionRowView,
     ExtensionScreenClick,
@@ -28,9 +32,13 @@ from vibe.app_server.protocol import (
     ExtensionSpanView,
 )
 from vibe.extensions import (
+    Card,
+    CardRow,
     Click,
+    Diff,
     Key,
     Line,
+    Markdown,
     Meter,
     Resize,
     Row,
@@ -40,20 +48,24 @@ from vibe.extensions import (
     Tick,
 )
 
-_STYLES: Final = frozenset({
-    "bold",
-    "italic",
-    "underline",
+_WORDS: Final = frozenset({"bold", "italic", "underline"})
+_COLORS: Final = frozenset({
+    "text",
     "muted",
     "accent",
     "success",
     "warning",
     "error",
+    "surface",
+    "track",
 })
 _COLOR: Final = re.compile(r"#[0-9a-fA-F]{6}")
 # No terminal is wider or higher. The rest would only be sent to be thrown away.
 _MAX_SPAN_CHARS: Final = 1_000
 _MAX_SCREEN_ROWS: Final = 1_000
+# A card is saved, and sent again whenever the session is opened.
+_MAX_CARD_ROWS: Final = 200
+_MAX_CARD_TEXT_CHARS: Final = 100_000
 
 
 def clean(text: str) -> str:
@@ -63,10 +75,18 @@ def clean(text: str) -> str:
 
 
 def _style(style: str) -> str:
-    for word in style.split():
-        if word not in _STYLES and not _COLOR.fullmatch(word):
+    words = style.split()
+    for index, word in enumerate(words):
+        if word == "on":
+            if index + 1 == len(words) or not _is_color(words[index + 1]):
+                raise ValueError(f"{style!r} has no color after 'on'")
+        elif word not in _WORDS and not _is_color(word):
             raise ValueError(f"there is no style {word!r}")
     return style
+
+
+def _is_color(word: str) -> bool:
+    return word in _COLORS or _COLOR.fullmatch(word) is not None
 
 
 def _spans(text: Text) -> list[ExtensionSpanView]:
@@ -98,6 +118,41 @@ def row_views(rows: Iterable[Row], limit: int) -> list[ExtensionRowView]:
                 )
             case _:
                 raise TypeError(f"a row is a str, Line or Meter, not {row!r}")
+    return views
+
+
+def card_view(card: Card) -> ExtensionCardView:
+    if not isinstance(card, Card):
+        raise TypeError(f"a tool call is shown as a Card, not {card!r}")
+    if card.background and not _is_color(card.background):
+        raise ValueError(f"there is no color {card.background!r}")
+    return ExtensionCardView(
+        title=_spans(card.title),
+        rows=_card_rows(card.rows),
+        expanded=None if card.expanded is None else _card_rows(card.expanded),
+        background=card.background,
+    )
+
+
+def _card_rows(rows: Iterable[CardRow]) -> list[ExtensionCardRowView]:
+    views: list[ExtensionCardRowView] = []
+    for row in islice(rows, _MAX_CARD_ROWS):
+        match row:
+            case Markdown():
+                views.append(
+                    ExtensionMarkdownView(text=row.text[:_MAX_CARD_TEXT_CHARS])
+                )
+            case Diff():
+                views.append(
+                    ExtensionDiffView(
+                        old=row.old[:_MAX_CARD_TEXT_CHARS],
+                        new=row.new[:_MAX_CARD_TEXT_CHARS],
+                        path=row.path,
+                        start_line=row.start_line,
+                    )
+                )
+            case _:
+                views.extend(row_views([row], 1))
     return views
 
 
@@ -247,4 +302,4 @@ class OpenScreen:
             self._news.set_result(None)
 
 
-__all__ = ["OpenScreen", "clean", "row_views"]
+__all__ = ["OpenScreen", "card_view", "clean", "row_views"]

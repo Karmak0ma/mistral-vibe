@@ -3,7 +3,7 @@
 
 pub mod screen;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
@@ -64,6 +64,49 @@ pub enum Row {
     },
 }
 
+/// What the transcript shows of a tool call in place of its result.
+#[derive(Debug, Deserialize)]
+pub struct Card {
+    pub title: Vec<Text>,
+    pub rows: Vec<CardRow>,
+    /// In place of `rows` when open; `None` for the call's result.
+    #[serde(default)]
+    pub expanded: Option<Vec<CardRow>>,
+    #[serde(default)]
+    pub background: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum CardRow {
+    Markdown {
+        text: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Diff {
+        old: String,
+        new: String,
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        start_line: Option<u32>,
+    },
+    #[serde(untagged)]
+    Row(Row),
+}
+
+/// A call's card, or that it has none any more.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CardChange {
+    /// Grows with every change: a read and an update can arrive in the wrong order.
+    pub revision: u64,
+    #[serde(default)]
+    pub card: Option<Arc<Card>>,
+}
+
+/// By tool call.
+pub type Cards = HashMap<String, CardChange>;
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Text {
     pub text: String,
@@ -91,6 +134,9 @@ pub struct Shown {
     panels: Vec<Panel>,
     #[serde(default)]
     screen: Option<screen::Screen>,
+    /// Those that changed; in the answer to a read, all.
+    #[serde(default)]
+    cards: Cards,
 }
 
 #[derive(Debug, Deserialize)]
@@ -192,6 +238,8 @@ pub fn apply_event(app: &mut App, client: &Arc<Client>, event: Event) {
 
 /// Make the screen match `shown`: open the new dialogs and close those that are gone.
 fn show(app: &mut App, shown: Shown) {
+    app.view.transcript.set_cards(&shown.cards);
+    app.subagents.transcripts.set_cards(shown.cards);
     let state = &mut app.extension_ui;
     state.status = shown.status;
     state.panels = shown.panels;

@@ -35,10 +35,14 @@ from typing import Any, Literal, Protocol, overload
 
 from vibe.extensions._entry_log import Entry, EntryLog, Message
 from vibe.extensions._ui import (
+    Card,
+    CardRow,
     Click,
     Dialog,
+    Diff,
     Key,
     Line,
+    Markdown,
     Meter,
     Resize,
     Row,
@@ -48,6 +52,7 @@ from vibe.extensions._ui import (
     Span,
     Text,
     Tick,
+    bar,
 )
 
 type JsonObject = Mapping[str, Any]
@@ -280,7 +285,7 @@ class SessionContext:
     notify: Callable[[str], None]
     # Of the main session, for a subagent too. Use what is below instead.
     control: SessionControl
-    # Dialogs, the status line, a panel and screens.
+    # Dialogs, the status line, a panel, screens and the looks of tool calls.
     ui: SessionUI
     # For the extensions to tell each other something: all of them have the same
     # dictionary in a session. Kept in memory until the session closes.
@@ -471,11 +476,14 @@ class ExtensionAPI:
 
 __all__ = [
     "Block",
+    "Card",
+    "CardRow",
     "Click",
     "Command",
     "CommandResult",
     "ContextEvent",
     "Dialog",
+    "Diff",
     "EditMessages",
     "Entry",
     "EntryLog",
@@ -484,6 +492,7 @@ __all__ = [
     "InputEvent",
     "Key",
     "Line",
+    "Markdown",
     "Message",
     "Meter",
     "PlanLimit",
@@ -512,4 +521,5 @@ __all__ = [
     "TurnEndEvent",
     "TurnOutcome",
     "TurnSettledEvent",
+    "bar",
 ]

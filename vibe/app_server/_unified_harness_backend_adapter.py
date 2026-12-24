@@ -289,6 +289,7 @@ from vibe.app_server._experiments_service import (
 from vibe.app_server._extension_host import (
     EXTENSION_GROUP,
     EXTENSION_INPUT_BINDING_ID,
+    STATE_DIRNAME,
     ExtensionHost,
     ExtensionSessionFacts,
 )
@@ -15168,6 +15169,11 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._extension_display = ExtensionDisplay(
             lambda: self.session_id,
             partial(self._notify_client, "extensions/ui/updated"),
+            lambda: (
+                self._session_dir() / STATE_DIRNAME
+                if self._persists_to_disk()
+                else None
+            ),
         )
         self._auto_fix_reported: set[str] = set()
         # Goals share the loops' gate: both start work without the user.

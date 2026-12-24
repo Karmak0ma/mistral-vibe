@@ -1,7 +1,7 @@
 //! The panels of extensions beside the conversation, and the screen one shows in its place.
 
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Padding, Paragraph};
 use ratatui::Frame;
@@ -135,7 +135,7 @@ fn screen_line(row: &Row, width: usize) -> Line<'static> {
 }
 
 /// Like a screen's row, but a text with nothing to its right wraps.
-fn panel_lines(row: &Row, width: usize) -> Vec<Line<'static>> {
+pub fn panel_lines(row: &Row, width: usize) -> Vec<Line<'static>> {
     match row {
         Row::Line {
             left,
@@ -207,28 +207,43 @@ fn cut(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
     kept
 }
 
-fn spans(texts: &[Text]) -> Vec<Span<'static>> {
+pub fn spans(texts: &[Text]) -> Vec<Span<'static>> {
     let span = |text: &Text| Span::styled(text.text.clone(), resolve(&text.style));
     texts.iter().map(span).collect()
 }
 
 /// The words of `vibe.extensions.Span.style`. The server has checked them; a newer one may know more.
-fn resolve(words: &str) -> Style {
-    let base = theme::text(theme::foreground());
-    words
-        .split_whitespace()
-        .fold(base, |style, word| match word {
+pub fn resolve(words: &str) -> Style {
+    let mut style = theme::text(theme::foreground());
+    let mut words = words.split_whitespace();
+    while let Some(word) = words.next() {
+        style = match word {
             "bold" => style.add_modifier(Modifier::BOLD),
             "italic" => style.add_modifier(Modifier::ITALIC),
             "underline" => style.add_modifier(Modifier::UNDERLINED),
             "muted" => style.patch(theme::muted_style()),
-            "accent" => style.fg(theme::primary()),
-            "success" => style.fg(theme::success()),
-            "warning" => style.fg(theme::warning()),
-            "error" => style.fg(theme::error()),
-            _ => match theme::color_system::from_hex(word) {
-                Some(color) => style.fg(color),
+            "on" => match words.next().and_then(color) {
+                Some(color) => style.bg(color),
                 None => style,
             },
-        })
+            _ => color(word).map_or(style, |color| style.fg(color)),
+        };
+    }
+    style
+}
+
+/// A color of those words. `None` too for one the terminal has none for.
+pub fn color(word: &str) -> Option<Color> {
+    match word {
+        "text" => Some(theme::foreground()),
+        "muted" => Some(theme::muted()),
+        "accent" => Some(theme::primary()),
+        "success" => Some(theme::success()),
+        "warning" => Some(theme::warning()),
+        "error" => Some(theme::error()),
+        "track" => Some(theme::gauge_track()),
+        "surface" if theme::is_ansi() => theme::fixed::card_background(),
+        "surface" => Some(theme::surface()),
+        _ => theme::color_system::from_hex(word),
+    }
 }

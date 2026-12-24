@@ -121,7 +121,7 @@ _OFF_VARIABLE: Final = "VIBE_NO_EXTENSIONS"
 # How deep this process is among subagents that run as a Vibe of their own. Set by
 # the extension that starts them, and inherited by what they start.
 _SUBAGENT_DEPTH_VARIABLE: Final = "VIBE_SUBAGENT_DEPTH"
-_STATE_DIRNAME: Final = "extensions"
+STATE_DIRNAME: Final = "extensions"
 _MODULE_PREFIX: Final = "vibe_extension_"
 _NAME: Final = re.compile(r"[a-z][a-z0-9_]*")
 _COMMAND_NAME: Final = re.compile(r"[a-z][a-z0-9_-]*")
@@ -491,8 +491,8 @@ class ExtensionHost:
 
         The fork shows only those pinned to history it kept.
         """
-        source = unified_session_dir(storage_root, source_id) / _STATE_DIRNAME
-        target = unified_session_dir(storage_root, fork_id) / _STATE_DIRNAME
+        source = unified_session_dir(storage_root, source_id) / STATE_DIRNAME
+        target = unified_session_dir(storage_root, fork_id) / STATE_DIRNAME
         try:
             shutil.copytree(source, target, dirs_exist_ok=True)
         except FileNotFoundError:
@@ -676,7 +676,7 @@ class ExtensionHost:
         entries = session.entries.get(api.name)
         if entries is None:
             folder = unified_session_dir(facts.storage_root, session_id)
-            path = folder / _STATE_DIRNAME / f"{api.name}.jsonl"
+            path = folder / STATE_DIRNAME / f"{api.name}.jsonl"
             entries = EntryLog(path if facts.persistent else None)
             session.entries[api.name] = entries
         notices: list[str] = []

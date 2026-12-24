@@ -297,6 +297,17 @@ then. So Vibe without extensions sends what it always sent, and the recorded ses
 | `session_start` | When the terminal opens the session | A panel or a status of use before the first message. The request for the UI state is the sign: only a terminal sends it |
 | Between extensions | One dictionary for each session, `session.shared` | A sidebar shows what other extensions know. They need not know each other |
 
+## Cards: the look of a tool call
+
+| Part | Choice | Reason |
+| --- | --- | --- |
+| Who draws | The extension gives rows, the client draws them, as for panels | A new width or theme needs no answer from the extension |
+| When | The extension says it (`show_call`), Vibe never asks | One method serves a tool of its own, one of Vibe's, a call that runs and a job that outlives its call. The price: a changed setting of an extension does not redraw old cards |
+| Where they live | `extensions/_cards.jsonl` in the folder of the main session, by call ID | Not in the tool result: the Session API must not carry data only Vibe reads (ADR 0020). A fork copies the folder |
+| On the wire | In the UI state: all in the answer to a read, then only the changed ones, each with a revision | A session can have hundreds. A read and an update can cross |
+| Vibe's mark and the error | Always there | The user must see that a call failed, whatever the extension drew |
+| Groups | A call with a card is never folded into one | It would be hidden |
+
 ## Tests
 
 Each has a real risk behind it. No test repeats what another one covers.
@@ -316,6 +327,5 @@ Each has a real risk behind it. No test repeats what another one covers.
 ## Not included
 
 Live progress of a tool in the transcript, returning images, model calls,
-other providers, sessions other than the current one, a place of its own for a tool's
-result in the transcript, and hiding or replacing parts of Vibe's own UI. They wait until
+other providers, sessions other than the current one, and hiding or replacing parts of Vibe's own UI. They wait until
 an extension needs them.

@@ -173,7 +173,7 @@ The model reads the text as it is. Say in it where it comes from.
 `vibe.replaces_subagents = True` turns Vibe's own subagents off while the extension is
 loaded. It is for an extension that brings its own.
 
-## The terminal: dialogs, status line, panels and screens
+## The terminal: dialogs, status line, panels, screens and cards
 
 `session.ui` works from the same places as the parts above, also in Vibe's own subagents.
 
@@ -184,6 +184,7 @@ loaded. It is for an extension that brings its own.
 | `input(title, detail="")` | The text the user typed, which may have several lines, or `None` |
 | `set_status(text)` | A few words in the bottom line until they change; `None` takes them away |
 | `set_panel(rows, title="")` | A panel beside the conversation until it changes; `None` takes it away |
+| `show_call(call_id, card)` | How a tool call looks in the conversation; `None` goes back to Vibe's own look |
 | `screen(title, tick=None)` | The whole terminal in place of the conversation, with its keys and clicks |
 | `available` | Whether a terminal shows the dialogs and screens |
 
@@ -224,12 +225,50 @@ rows = [
 ```
 
 - `Span(text, style)`: `style` has any of the words `bold`, `italic` and `underline`, and a
-  color: `muted`, `accent`, `success`, `warning`, `error`, or one such as `#ffcc00`.
+  color: `text`, `muted`, `accent`, `success`, `warning`, `error`, or one such as `#ffcc00`.
+  `on` and a color give the background, as in `"bold text on error"`. Two more colors are
+  made for that: `surface`, a little apart from the terminal's own, and `track`, the empty
+  part of a bar.
 - `Line(text, right="", selected=False, command=None)`: `right` stands at the right edge
   and stays whole when `text` has to be cut. `selected` marks the row as in Vibe's lists.
 - `Meter(fraction, style="accent")`: a bar over the whole width.
+- `bar([(0.4, "accent"), (0.1, "success")], width=24)`: the spans of a bar with several
+  parts, to put in a `Line` beside other text. A part that is not 0 has at least one cell.
 - A row is one line of text. Control characters are taken out, and an unknown style raises
   `ValueError` where you set it.
+
+### Cards: the look of a tool call
+
+```python
+from vibe.extensions import Card, Diff, Line, Markdown, Span, bar
+
+def deploy(call, session):
+    title = [Span("[deploy]", "bold accent"), " to staging"]
+    session.ui.show_call(call.call_id, Card(title, ["uploading"], background="surface"))
+    log, changes = upload()
+    done = Line([Span(" DONE ", "bold text on success"), " ", *bar([(1.0, "success")], 10)])
+    session.ui.show_call(
+        call.call_id,
+        Card(title, [done], expanded=[done, Markdown(log), Diff(*changes, path="app.py")]),
+    )
+    return "deployed"
+```
+
+- `Card(title, rows=(), expanded=None, background="")`. Vibe puts its own mark before the
+  title: it turns while the call runs, and shows whether it worked.
+- `rows` always show. `expanded` takes their place after a click on the card or `Ctrl+O`;
+  without it the result that the model reads shows there.
+- A card has two more kinds of rows: `Markdown(text)`, drawn as the model's replies with
+  their code blocks, and `Diff(old, new, path="", start_line=None)`, drawn as Vibe's edits.
+- It is for any tool, not only the extension's own. A `tool_call` or `tool_result` handler
+  has the `call_id` of Vibe's tools and those of MCP servers. When two extensions draw the
+  same call the last one counts.
+- It can change at any time, also after the call ended: a background job can show its end.
+  Cards are saved with the session, and a resumed one and a fork show them. A card that
+  changes all the time is saved when it has not changed for 2 seconds.
+- A card changes nothing for the model. An error of the call always shows below the card.
+- At most 200 rows, and 100,000 characters in one `Markdown` or `Diff`.
+- Only Vibe's own terminal shows cards. `vibe -p` and editors do not.
 
 ### Panels
 

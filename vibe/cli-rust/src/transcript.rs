@@ -19,6 +19,7 @@ mod unanswered;
 
 use std::collections::{HashMap, HashSet};
 
+use crate::extension_ui::{Card, Cards};
 use crate::server::{is_discarded_draft, HistoryEntry, NoticeDetail};
 use serde_json::Value;
 
@@ -57,6 +58,8 @@ pub struct Transcript {
     hides_live_waits: bool,
     /// Rows of its result each closed call still shows (`transcript_preview_lines` config); 0 folds calls into groups.
     preview_rows: usize,
+    /// What extensions show for tool calls.
+    cards: Cards,
 }
 
 pub struct Snapshot {
@@ -111,6 +114,8 @@ pub struct TranscriptEntry<'a> {
     /// The pre-agent hook lines hanging under this user prompt.
     pub hook_lines: Vec<&'a NoticeDetail>,
     pub entry: &'a HistoryEntry,
+    /// What an extension shows for this call in place of its result.
+    pub card: Option<&'a Card>,
     /// `Transcript::preview_rows`, which the entry's folds depend on.
     preview_rows: usize,
 }
@@ -629,6 +634,7 @@ impl Transcript {
             fired_loop: stored.fired_loop.as_ref(),
             hook_lines: self.prompt_hook_lines(index),
             entry: &stored.typed,
+            card: self.card(stored),
             preview_rows: self.preview_rows,
         }
     }
@@ -650,7 +656,7 @@ impl Transcript {
     fn splits_tool_group(&self, index: usize) -> bool {
         let stored = &self.entries[index];
         !self.is_hidden(index)
-            && !groups_with_tools(&stored.typed)
+            && !self.groups(stored)
             && !grouping::renders_nothing(&stored.typed, stored.local)
     }
 
@@ -663,10 +669,7 @@ impl Transcript {
         span: &mut Option<GroupSpan<'a>>,
     ) -> Option<Group<'a>> {
         // With previews each call stands for itself: a group would hide what they show.
-        if self.preview_rows > 0
-            || !groups_with_tools(&stored.typed)
-            || (stored.local && !stored.historical)
-        {
+        if self.preview_rows > 0 || !self.groups(stored) || (stored.local && !stored.historical) {
             return None;
         }
         if span.as_ref().is_none_or(|span| index >= span.end) {
@@ -818,6 +821,32 @@ impl Transcript {
         changed
     }
 
+    /// Take the cards that are newer than those known.
+    pub fn set_cards(&mut self, cards: &Cards) {
+        for (call, change) in cards {
+            let known = self.cards.get(call);
+            if known.is_some_and(|known| known.revision >= change.revision) {
+                continue;
+            }
+            self.cards.insert(call.clone(), change.clone());
+            self.next_rev += 1;
+            let shows = |stored: &&mut StoredEntry| call_id(&stored.typed) == Some(call);
+            if let Some(stored) = self.entries.iter_mut().rev().find(shows) {
+                stored.rev = self.next_rev;
+            }
+        }
+    }
+
+    fn card(&self, stored: &StoredEntry) -> Option<&Card> {
+        self.cards.get(call_id(&stored.typed)?)?.card.as_deref()
+    }
+
+    /// Whether the entry can fold into a group. A call with a card stands for itself: its
+    /// extension wants it seen.
+    fn groups(&self, stored: &StoredEntry) -> bool {
+        groups_with_tools(&stored.typed) && self.card(stored).is_none()
+    }
+
     pub fn preview_rows(&self) -> usize {
         self.preview_rows
     }
@@ -882,7 +911,9 @@ impl Transcript {
             // An effect whose section has nothing to unfold gives a click nothing to reveal.
             Some(stored) => match &stored.typed {
                 HistoryEntry::Effect(effect) => {
-                    effect.has_body()
+                    self.card(stored)
+                        .is_some_and(|card| card.expanded.is_some())
+                        || effect.has_body()
                         || stored
                             .attached_output
                             .as_deref()
@@ -1036,6 +1067,13 @@ impl Transcript {
             })
             .peekable();
         live.peek().is_some() && live.all(|effect| effect.is_model_wait())
+    }
+}
+
+fn call_id(entry: &HistoryEntry) -> Option<&str> {
+    match entry {
+        HistoryEntry::Effect(effect) => effect.tool_call_id.as_deref(),
+        _ => None,
     }
 }
 

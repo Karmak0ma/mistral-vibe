@@ -7,14 +7,16 @@ use unicode_width::UnicodeWidthStr;
 use super::super::super::{pulse, theme};
 use super::super::diff;
 use super::bordered::{prefix, BORDER_WIDTH};
+use super::card;
 use super::effect_body::{push_edit_diff, push_effect_body, push_todo_body};
 use super::expand_marker;
+use crate::extension_ui::Card;
 use crate::selection::{fold, Fold};
 use crate::server::BodyLine;
 use crate::ui::markdown::LinkedLines;
 use crate::utils::{clean::clean_output, text};
 
-pub(super) struct EffectView {
+pub(super) struct EffectView<'a> {
     /// Entry position and revision: the result-body cache key.
     pub index: usize,
     pub rev: u64,
@@ -23,6 +25,8 @@ pub(super) struct EffectView {
     pub expanded: bool,
     /// Rows of the result to show while not expanded, 0 for none.
     pub preview: usize,
+    /// What an extension shows in place of all this.
+    pub card: Option<&'a Card>,
 }
 
 /// Rows a preview's header message wraps to at most: a heredoc command is as long as a result.
@@ -35,13 +39,13 @@ pub(super) fn diff_gutter(effect: &crate::server::EffectEntry, expanded: bool) -
         return None;
     }
     let output = effect.file_edit_output()?;
-    Some(diff::gutter_width(&diff::occurrences(&output)))
+    Some(diff::gutter_width(&diff::occurrences(output)))
 }
 
 pub(super) fn push_effect(
     lines: &mut LinkedLines,
     effect: &crate::server::EffectEntry,
-    view: EffectView,
+    view: EffectView<'_>,
     attached_output: Option<&str>,
     pulse_frame: usize,
     width: u16,
@@ -54,6 +58,7 @@ pub(super) fn push_effect(
         local,
         expanded,
         preview,
+        card,
     } = view;
     let (verb, message, suffix) = effect.summary();
     // Built only when shown: a collapsed row must not format its whole result every frame.
@@ -76,7 +81,8 @@ pub(super) fn push_effect(
     let shown = (expanded || preview > 0) && has_body;
     // A settled result with nothing to unfold shows the inert marker in the
     // disclosure slot instead of the fold triangle.
-    let inert = !in_progress && !has_body;
+    let unfolds = has_body || card.is_some_and(|card| card.expanded.is_some());
+    let inert = !in_progress && !unfolds;
     let settled_marker = if inert {
         "▪".to_string()
     } else {
@@ -103,6 +109,32 @@ pub(super) fn push_effect(
         theme::text(marker_color)
     };
     let mut spans = vec![Span::styled(marker, marker_style)];
+    if let Some(card) = card {
+        let rev = rev.wrapping_mul(2).wrapping_add(u64::from(expanded));
+        let build = || {
+            let mut result = LinkedLines::default();
+            if !expanded || card.expanded.is_some() {
+                card::push_rows(&mut result, card, expanded, width);
+            }
+            // The card may be from before the call failed, and must not hide that it did.
+            let failed = effect.is_terminal() && effect.status() != Some("completed");
+            match preview {
+                _ if !failed && !(expanded && card.expanded.is_none()) => {}
+                0 => push_result(&mut result, effect, &body(), width),
+                rows => push_preview(&mut result, effect, &body(), width, rows),
+            }
+            result
+        };
+        let result = match cache {
+            Some(cache) => {
+                let prepared = cache.prepare_lines(index, rev, width, theme::active_index(), build);
+                prepared.linked().clone()
+            }
+            None => build(),
+        };
+        card::push(lines, card, spans, result, width);
+        return;
+    }
     let summary = |color| {
         if shown || (in_progress && local) {
             theme::text(color)
@@ -274,7 +306,7 @@ fn push_result(
     if let Some(output) = effect.file_edit_output() {
         push_edit_diff(
             lines,
-            &diff::render_edit_diff(&diff::occurrences(&output), diff::language(&output.file)),
+            &diff::render_edit_diff(&diff::occurrences(output), diff::language(&output.file)),
             width,
             effect.result_warnings(),
         );

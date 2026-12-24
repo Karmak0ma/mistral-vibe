@@ -24,6 +24,7 @@ fn rows(message: &str, suffix: &str, expanded: bool) -> Vec<String> {
         local: false,
         expanded,
         preview: 0,
+        card: None,
     };
     let mut lines = LinkedLines::default();
     push_effect(&mut lines, &effect, view, None, 0, WIDTH, None);
@@ -91,6 +92,7 @@ fn running(message: &str, suffix: &str) -> LinkedLines {
         local: false,
         expanded: false,
         preview: 0,
+        card: None,
     };
     let mut lines = LinkedLines::default();
     push_effect(&mut lines, &effect, view, None, 0, WIDTH, None);
@@ -181,6 +183,7 @@ fn preview(kind: &str, status: &str, printed: usize) -> Vec<String> {
         local: false,
         expanded: false,
         preview: 3,
+        card: None,
     };
     let mut lines = LinkedLines::default();
     push_effect(&mut lines, &effect, view, None, 0, WIDTH, None);
@@ -207,4 +210,74 @@ fn a_preview_shows_a_last_line_instead_of_counting_it() {
     let rows = ["│ line 1", "│ line 2", "│ line 3", "└ line 4"];
     assert_eq!(preview("tool", "completed", 4), rows);
     assert_eq!(preview("shell", "completed", 4), rows);
+}
+
+fn card(status: &str, expanded: bool, extra: serde_json::Value) -> Vec<String> {
+    let effect: EffectEntry = serde_json::from_value(json!({
+        "detail": {"kind": "tool", "display": {"verb": "Called", "message": "x"}},
+        "state": {"status": status, "outputText": "for the model",
+            "error": {"message": "it broke"}}
+    }))
+    .unwrap();
+    let mut card = json!({
+        "title": [{"text": "Compressed", "style": "bold on accent"}],
+        "rows": [
+            {"kind": "line", "left": [{"text": "left"}], "right": [{"text": "right"}]},
+            {"kind": "meter", "fraction": 0.5},
+        ],
+    });
+    card.as_object_mut()
+        .unwrap()
+        .extend(extra.as_object().unwrap().clone());
+    let card = serde_json::from_value(card).unwrap();
+    let view = EffectView {
+        index: 0,
+        rev: 0,
+        in_progress: status == "running",
+        local: false,
+        expanded,
+        preview: 0,
+        card: Some(&card),
+    };
+    let mut lines = LinkedLines::default();
+    push_effect(&mut lines, &effect, view, None, 0, 24, None);
+    lines.lines().iter().map(ToString::to_string).collect()
+}
+
+#[test]
+fn a_card_takes_the_place_of_a_call_and_opens() {
+    let rows = [
+        "⏵ Compressed",
+        "│ left           right",
+        "└ ━━━━━━━━━━━━━━━━━━━━",
+    ];
+    assert_eq!(card("completed", false, json!({})), rows);
+    // Without rows of its own for it, an open card shows what the model reads.
+    let open = ["⏷ Compressed", "└ for the model"];
+    assert_eq!(card("completed", true, json!({})), open);
+    let expanded = json!({"expanded": [
+        {"kind": "markdown", "text": "# Title\n- item"},
+        {"kind": "diff", "old": "a b", "new": "a c", "path": "x.py"},
+    ]});
+    let open = card("completed", true, expanded);
+    assert_eq!(open.first().unwrap(), "⏷ Compressed");
+    assert!(
+        open[1].starts_with("│ ") && open[1].contains("Title"),
+        "{open:?}"
+    );
+    assert!(open.iter().any(|row| row.contains("+ a c")), "{open:?}");
+}
+
+/// The card may be from before the failure.
+#[test]
+fn a_card_never_hides_that_its_call_failed() {
+    let rows = card("failed", false, json!({}));
+    assert_eq!(rows.last().unwrap(), "└ Error: it broke");
+}
+
+#[test]
+fn a_background_covers_the_whole_width() {
+    let rows = card("completed", false, json!({"background": "#202020"}));
+    assert!(rows.iter().all(|row| row.chars().count() == 24), "{rows:?}");
+    assert!(rows[1].starts_with("  left"), "{rows:?}");
 }

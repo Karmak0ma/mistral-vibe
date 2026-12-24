@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
+use crate::extension_ui::Cards;
 use crate::server::{PublicChildSession, SessionStatus};
 use crate::subagents::child::{
     failed_message, ChildTranscript, FetchState, Severity, MAX_CACHED_SUBAGENT_TRANSCRIPTS,
@@ -24,6 +25,8 @@ pub struct SubagentTranscripts {
     pub scroll_offsets: HashMap<Option<String>, u16>,
     /// `transcript_preview_lines`, for the children read after it was set.
     preview_rows: usize,
+    /// What extensions show for tool calls, for the children read later.
+    cards: Cards,
 }
 
 impl SubagentTranscripts {
@@ -62,6 +65,19 @@ impl SubagentTranscripts {
         self.preview_rows = rows;
         for (_, child) in &mut self.ordered {
             child.transcript.set_preview_rows(rows);
+        }
+    }
+
+    /// Show these cards in every child that has their calls, now or later.
+    pub fn set_cards(&mut self, cards: Cards) {
+        for (_, child) in &mut self.ordered {
+            child.transcript.set_cards(&cards);
+        }
+        for (call, change) in cards {
+            let known = self.cards.get(&call);
+            if known.is_none_or(|known| known.revision < change.revision) {
+                self.cards.insert(call, change);
+            }
         }
     }
 
@@ -160,7 +176,8 @@ impl SubagentTranscripts {
         show_thinking: bool,
     ) -> bool {
         let preview_rows = self.preview_rows;
-        let Some(transcript) = self.child_mut(session_id) else {
+        let position = self.position(session_id);
+        let Some((_, transcript)) = position.and_then(|at| self.ordered.get_mut(at)) else {
             return false;
         };
         let previous = transcript.history.clone();
@@ -179,6 +196,7 @@ impl SubagentTranscripts {
         }
         transcript.transcript.set_show_reasoning(show_thinking);
         transcript.transcript.set_preview_rows(preview_rows);
+        transcript.transcript.set_cards(&self.cards);
         for (index, (message, severity)) in transcript.local_user_messages.iter().enumerate() {
             let id = local_message_id(session_id, index);
             local::add_message(

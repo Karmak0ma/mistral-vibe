@@ -4404,6 +4404,43 @@ ExtensionRowView = Annotated[
 ]
 
 
+class ExtensionMarkdownView(ProtocolModel):
+    kind: Literal["markdown"] = "markdown"
+    text: str
+
+
+class ExtensionDiffView(ProtocolModel):
+    kind: Literal["diff"] = "diff"
+    old: str
+    new: str
+    path: str = ""
+    start_line: int | None = None
+
+
+ExtensionCardRowView = Annotated[
+    ExtensionLineView | ExtensionMeterView | ExtensionMarkdownView | ExtensionDiffView,
+    Field(discriminator="kind"),
+]
+
+
+class ExtensionCardView(ProtocolModel):
+    """What the transcript shows of a tool call in place of what the client would."""
+
+    title: list[ExtensionSpanView]
+    rows: list[ExtensionCardRowView]
+    # When the user opened it. None for the result the model reads.
+    expanded: list[ExtensionCardRowView] | None = None
+    # A color, as in the style of a span. Empty for none.
+    background: str = ""
+
+
+class ExtensionCardChange(ProtocolModel):
+    # Grows with every change: a read and an update can arrive in the wrong order.
+    revision: int
+    # None when the call has none any more.
+    card: ExtensionCardView | None = None
+
+
 class ExtensionPanelView(ProtocolModel):
     """What an extension keeps beside the conversation."""
 
@@ -4432,6 +4469,9 @@ class ExtensionUiState(ProtocolModel):
     panels: list[ExtensionPanelView]
     # The one on top, when several are open.
     screen: ExtensionScreenView | None
+    # By tool call. All of them in the answer to a read, and in an update only those
+    # that changed since the last one: a session can have hundreds.
+    cards: dict[str, ExtensionCardChange] = Field(default_factory=dict)
 
 
 class ExtensionUiReadParams(ProtocolModel):

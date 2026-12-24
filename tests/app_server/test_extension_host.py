@@ -32,6 +32,7 @@ from vibe.app_server.protocol import (
     ExtensionUiState,
 )
 from vibe.extensions import (
+    Card,
     Click,
     Command,
     CommandResult,
@@ -41,16 +42,19 @@ from vibe.extensions import (
     FolderTrust,
     Key,
     Line,
+    Markdown,
     Meter,
     Resize,
     ScreenEvent,
     SessionContext,
+    SessionEndEvent,
     SessionUsage,
     Span,
     Tick,
     Tool,
     ToolCallEvent,
     ToolInvocation,
+    bar,
 )
 
 _MESSAGES = [
@@ -86,7 +90,9 @@ class _Sessions:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.sent: list[ExtensionUiState] = []
-        self.display = ExtensionDisplay(lambda: "one", self._notify)
+        self.display = ExtensionDisplay(
+            lambda: "one", self._notify, lambda: root / "cards"
+        )
 
     async def _notify(self, state: ExtensionUiState) -> None:
         self.sent.append(state)
@@ -642,6 +648,59 @@ async def test_a_panel_is_checked_where_it_is_set_and_ends_with_the_session(
     assert [span.text for span in line.left] == ["2 ", "of[2J 3 "]
     assert (line.command, meter.fraction) == ("open 1", 1)
     assert sessions.display.read().panels == []
+
+
+@pytest.mark.asyncio
+async def test_the_card_of_a_tool_call_is_sent_once_and_saved(tmp_path: Path) -> None:
+    async def draw(call: ToolInvocation, session: SessionContext) -> str:
+        for card in (
+            Card("wrong", background="purple"),
+            Card(Span("x", "bold on")),
+            "no card",
+        ):
+            with pytest.raises((ValueError, TypeError)):
+                session.ui.show_call(call.call_id, card)  # type: ignore[arg-type]
+        rows = [Line([Span("DONE", "text on success"), *bar([(0.5, "accent")], 4)])]
+        for _ in range(2):
+            session.ui.show_call(call.call_id, Card("Work", rows, [Markdown("# Hi")]))
+        return "done"
+
+    def end(event: SessionEndEvent, session: SessionContext) -> None:
+        session.ui.show_call("last", Card("Killed"))
+
+    api = ExtensionAPI("demo", tmp_path)
+    api.register_tool(Tool("draw", "", {}, draw))
+    api.on("session_end")(end)
+    host = ExtensionHost([api])
+    sessions = _Sessions(tmp_path)
+    host.serve(sessions.facts)
+    sessions.display.read()
+
+    await host.tool_runner("one")(
+        ToolCall("call-1", "call-1", "turn", "extensions", "demo__draw", {})
+    )
+    await asyncio.sleep(0.05)
+    changed = [state.cards for state in sessions.sent if state.cards]
+    assert [list(cards) for cards in changed] == [["call-1"]]
+    await host.end_session("one")
+    await asyncio.sleep(0.05)
+
+    saved = _Sessions(tmp_path).display.read().cards
+    assert saved.keys() == {"call-1", "last"}
+    assert saved["call-1"] == changed[0]["call-1"]
+    card = saved["call-1"].card
+    assert card is not None and isinstance(card.rows[0], ExtensionLineView)
+    spans = [(span.text, span.style) for span in card.rows[0].left]
+    assert spans == [("DONE", "text on success"), ("██", "accent"), ("██", "track")]
+
+
+def test_a_bar_keeps_its_width_and_shows_every_part() -> None:
+    drawn = bar([(0.99, "accent"), (0.001, "success"), (0.0, "error")], 10)
+    assert [(len(span.text), span.style) for span in drawn] == [
+        (9, "accent"),
+        (1, "success"),
+    ]
+    assert sum(len(span.text) for span in bar([(0.8, "a"), (0.8, "b")], 10)) == 10
 
 
 def test_a_shortcut_must_be_a_key_no_other_extension_has(tmp_path: Path) -> None:

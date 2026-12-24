@@ -16,17 +16,21 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence
 from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Final
 from uuid import uuid4
 
-from vibe.app_server._extension_screens import OpenScreen, clean, row_views
+from vibe.app_server._extension_cards import SavedCards
+from vibe.app_server._extension_screens import OpenScreen, card_view, clean, row_views
 from vibe.app_server.protocol import (
+    ExtensionCardChange,
+    ExtensionCardView,
     ExtensionDialogView,
     ExtensionPanelView,
     ExtensionScreenEvent,
     ExtensionUiState,
 )
-from vibe.extensions import Dialog, Row
+from vibe.extensions import Card, Dialog, Row
 
 _YES: Final = "Yes"
 _NO: Final = "No"
@@ -131,6 +135,10 @@ class ExtensionUI:
             panel = ExtensionPanelView(extension=self.extension, title=name, rows=views)
         self._display.call(self._set_panel, panel)
 
+    def show_call(self, call_id: str, card: Card | None) -> None:
+        view = None if card is None else card_view(card)
+        self._display.call(self._show_call, call_id, view)
+
     def screen(self, title: str, *, tick: float | None = None) -> OpenScreen:
         if not title.strip():
             raise ValueError("a screen needs a title")
@@ -196,6 +204,11 @@ class ExtensionUI:
         self.panel = panel
         self._display.changed()
 
+    def _show_call(self, call_id: str, card: ExtensionCardView | None) -> None:
+        # Also in a subagent, which has a transcript too. And after the extension
+        # closed: a tool that ends with the session still says how it ended.
+        self._display.show_call(call_id, card)
+
     def _open_screen(self, screen: OpenScreen, run: Run | None) -> None:
         if not self.available:
             return screen.end()
@@ -219,6 +232,7 @@ class ExtensionDisplay:
         self,
         session_id: Callable[[], str],
         notify: Callable[[ExtensionUiState], Awaitable[None]],
+        folder: Callable[[], Path | None],
     ) -> None:
         # Not the ID itself: a compaction changes it.
         self._session_id = session_id
@@ -227,6 +241,8 @@ class ExtensionDisplay:
         self._uis: list[ExtensionUI] = []
         # The last one is on top.
         self._screens: dict[OpenScreen, ExtensionUI] = {}
+        self._cards = SavedCards(folder)
+        self._unsent_cards: dict[str, ExtensionCardChange] = {}
         # Whether a client has read the state, which only one that shows it does.
         self.shown = False
         self._unsent = False
@@ -243,7 +259,7 @@ class ExtensionDisplay:
 
     def read(self) -> ExtensionUiState:
         self.shown = True
-        return self._state()
+        return self._state(self._cards.all())
 
     def answer(self, dialog_id: str, answer: str | None) -> None:
         for ui in self._uis:
@@ -275,6 +291,15 @@ class ExtensionDisplay:
         screen.opened(gone)
         self.changed()
 
+    def show_call(self, call_id: str, card: ExtensionCardView | None) -> None:
+        change = self._cards.set(call_id, card)
+        if change is not None:
+            self._unsent_cards[call_id] = change
+            self.changed()
+        if not self._uis:
+            # What session_end handlers show last. The process may end right after.
+            self._cards.save()
+
     def end_screens(self, ui: ExtensionUI) -> None:
         for screen in [s for s, owner in self._screens.items() if owner is ui]:
             screen.end()
@@ -286,6 +311,8 @@ class ExtensionDisplay:
 
     def drop(self, ui: ExtensionUI) -> None:
         self._uis.remove(ui)
+        # The session may be about to close.
+        self._cards.save()
         self.changed()
 
     def changed(self) -> None:
@@ -299,11 +326,12 @@ class ExtensionDisplay:
         try:
             while self._unsent:
                 self._unsent = False
-                await self._notify(self._state())
+                cards, self._unsent_cards = self._unsent_cards, {}
+                await self._notify(self._state(cards))
         finally:
             self._sending = None
 
-    def _state(self) -> ExtensionUiState:
+    def _state(self, cards: dict[str, ExtensionCardChange]) -> ExtensionUiState:
         uis = sorted(self._uis, key=lambda ui: ui.extension)
         return ExtensionUiState(
             session_id=self._session_id(),
@@ -311,6 +339,7 @@ class ExtensionDisplay:
             dialogs=[dialog.view for ui in uis for dialog in ui.dialogs.values()],
             panels=[ui.panel for ui in uis if ui.panel is not None],
             screen=next((each.view() for each in reversed(self._screens)), None),
+            cards=cards,
         )
 
 

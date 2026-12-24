@@ -4,6 +4,7 @@ use ratatui::text::{Line, Span};
 
 mod agent_result;
 mod bordered;
+mod card;
 mod effect;
 mod effect_body;
 mod loop_prompt;
@@ -134,6 +135,7 @@ fn render_entry(
                     local: entry.local,
                     expanded: expansion.entry,
                     preview: expansion.preview,
+                    card: entry.card,
                 },
                 entry.attached_output,
                 pulse_frame,
@@ -202,7 +204,10 @@ pub(super) fn chrome(entry: &TranscriptEntry<'_>, expanded: bool) -> (u16, u16) 
     let (own, gutter) = match entry.entry {
         H::Effect(effect) => (
             BORDER_WIDTH,
-            effect::diff_gutter(effect, expanded).unwrap_or(0),
+            match entry.card {
+                Some(_) => 0,
+                None => effect::diff_gutter(effect, expanded).unwrap_or(0),
+            },
         ),
         H::Interrupt(_) => (INSET_WIDTH, 0),
         H::Notice(_) if entry.local => (INSET_WIDTH, 0),

@@ -14,8 +14,11 @@ class Span:
     """Text in one style.
 
     ``style`` has any of the words ``bold``, ``italic`` and ``underline``, and a
-    color: ``muted``, ``accent``, ``success``, ``warning`` or ``error`` of the user's
-    theme, or one such as ``#ffcc00``. For example ``"bold warning"``.
+    color: ``text``, ``muted``, ``accent``, ``success``, ``warning`` or ``error`` of the
+    user's theme, or one such as ``#ffcc00``. ``on`` and a color give the background.
+    Two colors are there for backgrounds: ``surface``, a little apart from the
+    terminal's, and ``track``, that of the empty part of a bar. For example
+    ``"bold warning"`` or ``"text on error"``.
     """
 
     text: str
@@ -48,6 +51,73 @@ class Meter:
 
 
 type Row = str | Line | Meter
+
+
+@dataclass(frozen=True, slots=True)
+class Markdown:
+    """In a card: a text as Vibe shows the model's replies, code blocks included."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class Diff:
+    """In a card: what changed between two texts, as Vibe shows an edit."""
+
+    old: str
+    new: str
+    # Its ending gives the language to highlight.
+    path: str = ""
+    # Where ``old`` begins in the file. None shows no line numbers.
+    start_line: int | None = None
+
+
+type CardRow = Row | Markdown | Diff
+
+
+@dataclass(frozen=True, slots=True)
+class Card:
+    """What the transcript shows of a tool call, in place of what Vibe shows.
+
+    Vibe puts its mark before ``title``, which tells whether the call runs, worked or
+    failed. The error of a failed call always shows below the card.
+    """
+
+    title: Text
+    # Always there, below the title. Long lines wrap.
+    rows: Sequence[CardRow] = ()
+    # In place of ``rows`` after a click on the card or Ctrl+O. None shows the result
+    # that the model reads.
+    expanded: Sequence[CardRow] | None = None
+    # A color behind the whole card, such as ``surface``. Empty for none.
+    background: str = ""
+
+
+def bar(parts: Sequence[tuple[float, str]], width: int = 24) -> list[Span]:
+    """A bar of ``width`` cells for the text of a row, to put more text beside it.
+
+    Each part is a fraction of the whole bar and its style, from the left. What they do
+    not fill is empty track. A part that is not 0 has at least one cell.
+    """
+    if width <= 0:
+        return []
+    exact = [max(0.0, min(1.0, fraction)) * width for fraction, _ in parts]
+    # Round the edges and not the parts: rounding errors must not add up.
+    edges = [round(min(width, sum(exact[: n + 1]))) for n in range(len(exact))]
+    cells = [end - start for start, end in zip([0, *edges], edges, strict=False)]
+    for index, size in enumerate(exact):
+        if size > 0 and cells[index] == 0:
+            cells[index] = 1
+            if sum(cells) > width:
+                cells[cells.index(max(cells))] -= 1
+    spans = [
+        Span("█" * count, style)
+        for count, (_, style) in zip(cells, parts, strict=True)
+        if count
+    ]
+    if empty := width - sum(cells):
+        spans.append(Span("█" * empty, "track"))
+    return spans
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +265,15 @@ class SessionUI(Protocol):
         """
         ...
 
+    def show_call(self, call_id: str, card: Card | None) -> None:
+        """Show ``card`` for a tool call from now on; None goes back to Vibe's own.
+
+        For any tool, also one of Vibe's: ``ToolInvocation``, ``ToolCallEvent`` and
+        ``ToolResultEvent`` have the ID. Can be called again while the call runs, and
+        later. The last card is saved with the session.
+        """
+        ...
+
     def screen(self, title: str, *, tick: float | None = None) -> Screen:
         """Open a :class:`Screen`, on top of others that are open.
 
@@ -205,10 +284,14 @@ class SessionUI(Protocol):
 
 
 __all__ = [
+    "Card",
+    "CardRow",
     "Click",
     "Dialog",
+    "Diff",
     "Key",
     "Line",
+    "Markdown",
     "Meter",
     "Resize",
     "Row",
@@ -218,4 +301,5 @@ __all__ = [
     "Span",
     "Text",
     "Tick",
+    "bar",
 ]
