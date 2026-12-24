@@ -1609,6 +1609,15 @@ class VibeConfigSchema(ConfigSchema):  # noqa: PLR0904 - the effective config re
     )
     narrator_enabled: Annotated[bool, WithReplaceMerge()] = False
     show_thinking_nodes: Annotated[bool, WithReplaceMerge()] = True
+    transcript_preview_lines: Annotated[int, WithReplaceMerge()] = Field(
+        default=0,
+        ge=0,
+        description=(
+            "Show every tool call on its own with at most this many lines of its "
+            "result, and reasoning open. 0 folds each run of calls and reasoning "
+            "into one line. A click shows a whole result or folds reasoning."
+        ),
+    )
     show_subagent_status_list: Annotated[bool, WithReplaceMerge()] = Field(
         default=True,
         description=(

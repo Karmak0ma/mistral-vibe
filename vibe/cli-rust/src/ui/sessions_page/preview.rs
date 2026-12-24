@@ -79,6 +79,7 @@ pub(super) fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let sticky = app.view.sticky_prompt_enabled;
     let mouse = app.view.mouse_position;
     let show_reasoning = app.view.transcript.shows_reasoning();
+    let preview_rows = app.view.transcript.preview_rows();
     let preview = &mut app.sessions_page.preview;
     preview.touch(&session.id);
     if preview.painted.as_deref() != Some(session.id.as_str()) {
@@ -131,6 +132,7 @@ pub(super) fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         return note(f, body, "Couldn't load the conversation");
     };
     transcript.set_show_reasoning(show_reasoning);
+    transcript.set_preview_rows(preview_rows);
     let tail = draw_tail(f, body, transcript, cache, markdown, shown);
     publish(view, body, tail);
     scrollbar(app, f, body);

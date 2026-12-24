@@ -100,6 +100,9 @@ pub struct ConfigView {
     pub narrator_enabled: bool,
     #[serde(default = "yes")]
     pub show_thinking_nodes: bool,
+    /// Absent on an older server: calls fold into groups, per ADR 0014.
+    #[serde(default)]
+    pub transcript_preview_lines: usize,
     #[serde(default = "yes")]
     pub show_subagent_status_list: bool,
     #[serde(default = "yes")]

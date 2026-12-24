@@ -155,6 +155,14 @@ def test_config_view_projects_collapse_turn_details(enabled: bool) -> None:
     assert type(config).model_validate(payload).collapse_turn_details is False
 
 
+def test_config_view_projects_transcript_preview_lines() -> None:
+    config = project_config_view(build_test_vibe_config(transcript_preview_lines=8))
+
+    payload = config.model_dump(mode="json", by_alias=True)
+    assert payload.pop("transcriptPreviewLines") == 8
+    assert type(config).model_validate(payload).transcript_preview_lines == 0
+
+
 @pytest.mark.parametrize("enabled", [True, False])
 def test_config_view_projects_enable_sticky_prompt(enabled: bool) -> None:
     config = project_config_view(build_test_vibe_config(enable_sticky_prompt=enabled))

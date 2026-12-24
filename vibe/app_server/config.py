@@ -141,6 +141,8 @@ class ConfigView(ProtocolModel):
     voice_mode_enabled: bool
     narrator_enabled: bool
     show_thinking_nodes: bool
+    # Keep calls folded when reading an older app-server response (ADR 0014).
+    transcript_preview_lines: int = 0
     show_subagent_status_list: bool
     worktree_limit: int
     # Preserve the checkout placement when reading an older app-server

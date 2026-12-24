@@ -96,6 +96,11 @@ pub fn read_show_thinking_nodes(result: &Value) -> bool {
     config(result).show_thinking_nodes
 }
 
+/// Rows of each call's result the transcript shows, 0 folding calls (config `transcript_preview_lines`).
+pub fn read_transcript_preview_lines(result: &Value) -> usize {
+    config(result).transcript_preview_lines
+}
+
 /// Whether the subagent status list is shown (config `show_subagent_status_list`).
 pub fn read_show_subagent_status_list(result: &Value) -> bool {
     config(result).show_subagent_status_list

@@ -231,6 +231,7 @@ fn apply_ready(
     app.view
         .transcript
         .set_show_reasoning(startup::read_show_thinking_nodes(&runtime));
+    app.set_transcript_preview(startup::read_transcript_preview_lines(&runtime));
     sync_session_log(app, &runtime);
     // Prompts typed while starting belong to no session yet: they wait for this one or the page's.
     let held = message_queue::take_held(app);
@@ -400,6 +401,7 @@ pub fn apply_runtime_value(app: &mut App, runtime: &Value) {
     let show_thinking = startup::read_show_thinking_nodes(runtime);
     app.view.transcript.set_show_reasoning(show_thinking);
     app.subagents.transcripts.set_show_reasoning(show_thinking);
+    app.set_transcript_preview(startup::read_transcript_preview_lines(runtime));
     subagents::refresh(app);
     let narrator_enabled = app.session.startup_config.narrator_enabled;
     let version = app.session.startup_config.server_version.clone();
@@ -489,7 +491,7 @@ fn expand_live_foldable(app: &mut App, entry: &EntryHead) {
         return;
     };
     let transcript = &app.view.transcript;
-    let unfolded = match transcript.is_reasoning(id) {
+    let unfolded = match transcript.folds_reasoning(id) {
         true => Some(id.to_owned()),
         false => (transcript.loop_prompt_of(id).map(str::to_owned)).or_else(|| {
             (app.view.collapse_turn_details)

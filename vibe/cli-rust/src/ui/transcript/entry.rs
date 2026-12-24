@@ -133,6 +133,7 @@ fn render_entry(
                     in_progress,
                     local: entry.local,
                     expanded: expansion.entry,
+                    preview: expansion.preview,
                 },
                 entry.attached_output,
                 pulse_frame,

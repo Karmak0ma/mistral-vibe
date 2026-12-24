@@ -37,7 +37,7 @@ pub(super) fn push_edges(
 ) {
     let railed = expansion.details.is_some_and(|step| step.expanded);
     let visible = expansion.content_visible(value);
-    let own = visible.then(|| entry::chrome(value, expansion.entry));
+    let own = visible.then(|| entry::chrome(value, expansion.entry || expansion.preview > 0));
     // A /btw thread's `│` rail is chrome like a `Worked for` one: a selection leaves it out.
     let side = crate::side_question::in_thread(value.id);
     push_chrome(chrome, rows, railed || side, own.unwrap_or_default());

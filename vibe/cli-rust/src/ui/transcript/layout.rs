@@ -68,6 +68,7 @@ pub(super) fn build<'a>(
                 queue_top = Some(top);
             }
             let entry_expanded = entry.is_open(expanded);
+            let preview = entry.preview(expanded);
             let pastes = entry.pastes_open(expanded);
             let group_expanded = entry
                 .group
@@ -87,13 +88,15 @@ pub(super) fn build<'a>(
             .wrapping_add(u64::from(step.is_some_and(|step| step.expanded)) * 4)
             .wrapping_add(u64::from(step.is_some_and(|step| step.first(entry.index))) * 2)
             .wrapping_add(u64::from(step.is_some_and(|step| step.last(entry.index))))
-            .wrapping_add(pastes.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            .wrapping_add(pastes.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+            .wrapping_add((preview as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F));
             let geometry = cache.geometry(entry.index, key, || {
                 let rendered = entry::render(
                     &entry,
                     width,
                     entry::ExpansionView {
                         entry: entry_expanded,
+                        preview,
                         pastes,
                         group: group_expanded,
                         raw,

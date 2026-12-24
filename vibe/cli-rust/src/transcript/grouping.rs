@@ -122,9 +122,12 @@ pub fn is_question(entry: &HistoryEntry) -> bool {
 }
 
 /// Entries that show open until the user folds them: a question, and the user's
-/// own `!` command, whose output is what they asked to see.
-pub fn opens_unfolded(entry: &HistoryEntry) -> bool {
-    is_question(entry) || is_manual_shell(entry)
+/// own `!` command, whose output is what they asked to see. With previews of
+/// `preview_rows` rows, reasoning too: it is part of following the agent's work.
+pub fn opens_unfolded(entry: &HistoryEntry, preview_rows: usize) -> bool {
+    is_question(entry)
+        || is_manual_shell(entry)
+        || (preview_rows > 0 && matches!(entry, HistoryEntry::Reasoning(_)))
 }
 
 /// A user's `!` command: the standalone `shell` tool, not an agent's bash call.

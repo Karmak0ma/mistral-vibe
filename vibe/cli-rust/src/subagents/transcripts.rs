@@ -22,6 +22,8 @@ pub struct SubagentTranscripts {
     /// status, so it stays bounded while the session observes its children.
     pub active_session_ids: HashSet<String>,
     pub scroll_offsets: HashMap<Option<String>, u16>,
+    /// `transcript_preview_lines`, for the children read after it was set.
+    preview_rows: usize,
 }
 
 impl SubagentTranscripts {
@@ -52,6 +54,14 @@ impl SubagentTranscripts {
     pub fn set_show_reasoning(&mut self, show: bool) {
         for (_, child) in &mut self.ordered {
             child.transcript.set_show_reasoning(show);
+        }
+    }
+
+    /// Apply `transcript_preview_lines` to every cached child, and to those read later.
+    pub fn set_preview_rows(&mut self, rows: usize) {
+        self.preview_rows = rows;
+        for (_, child) in &mut self.ordered {
+            child.transcript.set_preview_rows(rows);
         }
     }
 
@@ -149,6 +159,7 @@ impl SubagentTranscripts {
         history_complete: bool,
         show_thinking: bool,
     ) -> bool {
+        let preview_rows = self.preview_rows;
         let Some(transcript) = self.child_mut(session_id) else {
             return false;
         };
@@ -167,6 +178,7 @@ impl SubagentTranscripts {
             transcript.transcript.add(&json!({"entry": entry}));
         }
         transcript.transcript.set_show_reasoning(show_thinking);
+        transcript.transcript.set_preview_rows(preview_rows);
         for (index, (message, severity)) in transcript.local_user_messages.iter().enumerate() {
             let id = local_message_id(session_id, index);
             local::add_message(

@@ -200,3 +200,32 @@ fn a_manual_shell_command_opens_unfolded() {
     assert_eq!(transcript.toggle_fold(&mut expanded, "s1"), Some(true));
     assert!(transcript.entry(0).unwrap().is_open(&expanded));
 }
+
+/// With `transcript_preview_lines` no group hides a call, reasoning starts open and folds on a click,
+/// and Ctrl+O switches only the calls between their preview and the whole result.
+#[test]
+fn previews_show_each_call_on_its_own_and_reasoning_open() {
+    let thought = json!({"id": "r1", "type": "reasoning", "text": "hm", "state": "completed"});
+    let mut transcript = live(&[
+        user_message("m1"),
+        thought,
+        effect("e1", "failed"),
+        effect("e2", "failed"),
+    ]);
+    transcript.set_show_reasoning(true);
+    assert!(transcript.set_preview_rows(8));
+    assert!(transcript.lines().all(|entry| entry.group.is_none()));
+    assert_eq!(transcript.expandable_ids(), ["e1", "e2"]);
+
+    let mut expanded = HashSet::new();
+    let shows = |id: &str, expanded: &HashSet<String>| {
+        let entry = transcript.entry_by_id(id).unwrap();
+        (entry.is_open(expanded), entry.preview(expanded))
+    };
+    assert_eq!(shows("r1", &expanded), (true, 0));
+    assert_eq!(shows("e1", &expanded), (false, 8));
+    transcript.toggle_fold(&mut expanded, "r1");
+    transcript.toggle_fold(&mut expanded, "e1");
+    assert_eq!(shows("r1", &expanded), (false, 0));
+    assert_eq!(shows("e1", &expanded), (true, 0));
+}

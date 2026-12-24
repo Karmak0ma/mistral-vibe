@@ -21,7 +21,12 @@ pub(super) struct EffectView {
     pub in_progress: bool,
     pub local: bool,
     pub expanded: bool,
+    /// Rows of the result to show while not expanded, 0 for none.
+    pub preview: usize,
 }
+
+/// Rows a preview's header message wraps to at most: a heredoc command is as long as a result.
+const PREVIEW_HEADER_ROWS: usize = 4;
 
 /// Gutter width of the edit diff this effect renders, or `None` when it renders
 /// none. The selection treats it as chrome.
@@ -48,6 +53,7 @@ pub(super) fn push_effect(
         in_progress,
         local,
         expanded,
+        preview,
     } = view;
     let (verb, message, suffix) = effect.summary();
     // Built only when shown: a collapsed row must not format its whole result every frame.
@@ -67,7 +73,7 @@ pub(super) fn push_effect(
     };
     let has_body =
         effect.has_body() || attached_output.is_some_and(|text| !clean_output(text).is_empty());
-    let shown = expanded && has_body;
+    let shown = (expanded || preview > 0) && has_body;
     // A settled result with nothing to unfold shows the inert marker in the
     // disclosure slot instead of the fold triangle.
     let inert = !in_progress && !has_body;
@@ -127,8 +133,14 @@ pub(super) fn push_effect(
             indent + suffix.width() + 1
         };
         let mut rows = header_message(message, !in_progress, shown, width, reserved);
-        // The trailing suffix follows the last word, or opens its own row when that one is full.
         let available = usize::from(width).saturating_sub(indent);
+        if preview > 0 && rows.len() > PREVIEW_HEADER_ROWS {
+            rows.truncate(PREVIEW_HEADER_ROWS);
+            if let Some((row, _)) = rows.last_mut() {
+                *row = text::ellipsize(&format!("{row} …"), available);
+            }
+        }
+        // The trailing suffix follows the last word, or opens its own row when that one is full.
         if trailing
             && rows
                 .last()
@@ -173,16 +185,22 @@ pub(super) fn push_effect(
         between.push_folded(line, fold);
     }
     let mut result = LinkedLines::default();
+    let build = || {
+        let mut result = LinkedLines::default();
+        match preview {
+            0 => push_result(&mut result, effect, &body(), width),
+            rows => push_preview(&mut result, effect, &body(), width, rows),
+        }
+        result
+    };
     match cache.filter(|_| shown) {
         Some(cache) => {
-            let prepared = cache.prepare_lines(index, rev, width, theme::active_index(), || {
-                let mut result = LinkedLines::default();
-                push_result(&mut result, effect, &body(), width);
-                result
-            });
+            // The preview and the whole result of one revision are two bodies.
+            let rev = rev.wrapping_add((preview as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F));
+            let prepared = cache.prepare_lines(index, rev, width, theme::active_index(), build);
             result.append(prepared.linked().clone());
         }
-        None if shown => push_result(&mut result, effect, &body(), width),
+        None if shown => result = build(),
         None => {}
     }
     // A body's border climbs through those rows up to the header's arrow.
@@ -194,6 +212,56 @@ pub(super) fn push_effect(
     between.prefix(|_| gutter.clone());
     lines.append(between);
     lines.append(result);
+}
+
+/// At most `rows` rows of the result, and one that counts the lines left out. A command and a
+/// call still running show their end, where the outcome and the news are; the others their start.
+fn push_preview(
+    lines: &mut LinkedLines,
+    effect: &crate::server::EffectEntry,
+    body: &[BodyLine],
+    width: u16,
+    rows: usize,
+) {
+    let end = effect.kind() == Some("shell") || !effect.is_terminal();
+    // Only the lines that can show are wrapped and highlighted: a result can have thousands.
+    // Edits and todos draw rows of their own instead of the body.
+    let own_rows = effect.file_edit_output().is_some() || effect.todo_rows().is_some();
+    let dropped = match own_rows {
+        true => 0,
+        false => body.len().saturating_sub(rows + 2),
+    };
+    let body = match end {
+        true => &body[dropped..],
+        false => &body[..body.len() - dropped],
+    };
+    let mut result = LinkedLines::default();
+    push_result(&mut result, effect, body, width);
+    let cut = result.len().saturating_sub(rows);
+    // One line more takes the same room as the row that would count it.
+    if cut <= 1 {
+        lines.append(result);
+        return;
+    }
+    let style = theme::muted_style();
+    let note = |border, what| {
+        Line::from(vec![
+            border,
+            Span::styled(format!("… {} {what} lines", dropped + cut), style),
+        ])
+    };
+    match end {
+        true => {
+            result.retain(|index, _| index >= cut);
+            lines.push(note(prefix(false, style), "earlier"));
+            lines.append(result);
+        }
+        false => {
+            result.retain(|index, _| index < rows);
+            lines.append(result);
+            lines.push(note(prefix(true, style), "more"));
+        }
+    }
 }
 
 /// The result body under the header: a pure function of the effect, its body, and width.

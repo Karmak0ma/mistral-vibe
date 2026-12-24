@@ -23,6 +23,7 @@ fn rows(message: &str, suffix: &str, expanded: bool) -> Vec<String> {
         in_progress: false,
         local: false,
         expanded,
+        preview: 0,
     };
     let mut lines = LinkedLines::default();
     push_effect(&mut lines, &effect, view, None, 0, WIDTH, None);
@@ -89,6 +90,7 @@ fn running(message: &str, suffix: &str) -> LinkedLines {
         in_progress: true,
         local: false,
         expanded: false,
+        preview: 0,
     };
     let mut lines = LinkedLines::default();
     push_effect(&mut lines, &effect, view, None, 0, WIDTH, None);
@@ -162,4 +164,47 @@ fn an_expanded_header_with_a_huge_message_wraps_only_its_bounded_text() {
     assert!(fits(&rows));
     assert_eq!(painted, crate::utils::text::MESSAGE_MAX_CHARS);
     assert!(rows.iter().any(|row| row.contains("[truncated]")));
+}
+
+fn preview(kind: &str, status: &str, printed: usize) -> Vec<String> {
+    let text: Vec<String> = (1..=printed).map(|n| format!("line {n}")).collect();
+    let text = text.join("\n");
+    let effect: EffectEntry = serde_json::from_value(json!({
+        "detail": {"kind": kind, "display": {"verb": "Ran", "message": "x"}},
+        "state": {"status": status, "outputText": text}
+    }))
+    .unwrap();
+    let view = EffectView {
+        index: 0,
+        rev: 0,
+        in_progress: status == "running",
+        local: false,
+        expanded: false,
+        preview: 3,
+    };
+    let mut lines = LinkedLines::default();
+    push_effect(&mut lines, &effect, view, None, 0, WIDTH, None);
+    lines.lines()[1..].iter().map(ToString::to_string).collect()
+}
+
+/// A command and a running call show the end of their output, other calls the start.
+#[test]
+fn a_preview_counts_the_lines_it_leaves_out() {
+    let end = [
+        "│ … 97 earlier lines",
+        "│ line 98",
+        "│ line 99",
+        "└ line 100",
+    ];
+    assert_eq!(preview("shell", "completed", 100), end);
+    assert_eq!(preview("tool", "running", 100), end);
+    let start = ["│ line 1", "│ line 2", "│ line 3", "└ … 97 more lines"];
+    assert_eq!(preview("tool", "completed", 100), start);
+}
+
+#[test]
+fn a_preview_shows_a_last_line_instead_of_counting_it() {
+    let rows = ["│ line 1", "│ line 2", "│ line 3", "└ line 4"];
+    assert_eq!(preview("tool", "completed", 4), rows);
+    assert_eq!(preview("shell", "completed", 4), rows);
 }

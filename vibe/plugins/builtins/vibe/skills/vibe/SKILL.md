@@ -223,6 +223,7 @@ enable_mouse_capture = true  # Capture the mouse for scrolling, clicks and selec
 enable_sticky_prompt = true  # Pin the prompt of the section at the top of the transcript while scrolling
 enable_user_hints = true  # Show occasional Vibe CLI tips while the agent works on a long turn
 collapse_turn_details = false  # Collapse each settled turn's steps into a "Worked for" group above its final answer
+transcript_preview_lines = 0  # Show each tool call with at most this many lines of its result, and reasoning open; 0 folds them into one line
 enable_file_autocomplete = true  # Offer @ file completion; off skips the file index entirely
 file_watcher_for_autocomplete = true  # Refresh @ suggestions and pick up skill changes after workspace changes
 ask_confirmation_on_exit = true  # Require a second Ctrl+D to quit (Ctrl+C always confirms)

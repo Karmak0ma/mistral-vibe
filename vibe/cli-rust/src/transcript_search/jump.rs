@@ -71,7 +71,7 @@ pub fn reveal(app: &mut App, hit: &Hit) {
             app.view.expanded.insert(group.key);
         }
         if hit.in_body {
-            if crate::transcript::grouping::opens_unfolded(entry.entry) {
+            if transcript.opens_unfolded(hit.entry_id.as_ref()) {
                 app.view.expanded.remove(hit.entry_id.as_ref());
             } else {
                 app.view.expanded.insert(hit.entry_id.to_string());

@@ -21,6 +21,8 @@ pub(in crate::ui::transcript) struct QueueView<'a> {
 #[derive(Clone, Copy)]
 pub(in crate::ui::transcript) struct ExpansionView<'a> {
     pub entry: bool,
+    /// The rows of its result a call that is not open shows, 0 for none.
+    pub preview: usize,
     /// A prompt's pastes shown in full, bit `i` for its `i`th.
     pub pastes: u64,
     pub group: bool,
@@ -41,6 +43,7 @@ impl<'a> ExpansionView<'a> {
         let group = entry.group.as_ref();
         Self {
             entry: entry.is_open(expanded),
+            preview: entry.preview(expanded),
             pastes: entry.pastes_open(expanded),
             group: group.is_some_and(|group| expanded.contains(&group.key)),
             raw,

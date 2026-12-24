@@ -55,6 +55,8 @@ pub struct Transcript {
     /// Whether a running `wait` hides behind the waiting status line. Only the
     /// main transcript has that line; a subagent's view keeps its `wait` row.
     hides_live_waits: bool,
+    /// Rows of its result each closed call still shows (`transcript_preview_lines` config); 0 folds calls into groups.
+    preview_rows: usize,
 }
 
 pub struct Snapshot {
@@ -109,12 +111,22 @@ pub struct TranscriptEntry<'a> {
     /// The pre-agent hook lines hanging under this user prompt.
     pub hook_lines: Vec<&'a NoticeDetail>,
     pub entry: &'a HistoryEntry,
+    /// `Transcript::preview_rows`, which the entry's folds depend on.
+    preview_rows: usize,
 }
 
 impl TranscriptEntry<'_> {
-    /// Whether the body shows: `expanded` flips the default, and questions and `!` commands default open.
+    /// Whether the body shows in full: `expanded` flips the default, see [`grouping::opens_unfolded`].
     pub fn is_open(&self, expanded: &HashSet<String>) -> bool {
-        expanded.contains(self.id) != grouping::opens_unfolded(self.entry)
+        expanded.contains(self.id) != grouping::opens_unfolded(self.entry, self.preview_rows)
+    }
+
+    /// The rows of its result a call shows while it is not open: 0 for none.
+    pub fn preview(&self, expanded: &HashSet<String>) -> usize {
+        match self.entry {
+            HistoryEntry::Effect(_) if !self.is_open(expanded) => self.preview_rows,
+            _ => 0,
+        }
     }
 }
 
@@ -617,6 +629,7 @@ impl Transcript {
             fired_loop: stored.fired_loop.as_ref(),
             hook_lines: self.prompt_hook_lines(index),
             entry: &stored.typed,
+            preview_rows: self.preview_rows,
         }
     }
 
@@ -649,7 +662,11 @@ impl Transcript {
         stored: &'a StoredEntry,
         span: &mut Option<GroupSpan<'a>>,
     ) -> Option<Group<'a>> {
-        if !groups_with_tools(&stored.typed) || (stored.local && !stored.historical) {
+        // With previews each call stands for itself: a group would hide what they show.
+        if self.preview_rows > 0
+            || !groups_with_tools(&stored.typed)
+            || (stored.local && !stored.historical)
+        {
             return None;
         }
         if span.as_ref().is_none_or(|span| index >= span.end) {
@@ -790,6 +807,21 @@ impl Transcript {
         }
     }
 
+    /// Show `rows` rows of each closed call and reasoning open, or with 0 fold them into groups;
+    /// whether that changed, which turns what the ids in an `expanded` set mean.
+    pub fn set_preview_rows(&mut self, rows: usize) -> bool {
+        let changed = self.preview_rows != rows;
+        if changed {
+            self.preview_rows = rows;
+            self.next_rev += 1;
+        }
+        changed
+    }
+
+    pub fn preview_rows(&self) -> usize {
+        self.preview_rows
+    }
+
     /// The group the entry `id` belongs to, if any.
     pub fn group_of(&self, id: &str) -> Option<Group<'_>> {
         self.entry_by_id(id)?.group
@@ -865,32 +897,36 @@ impl Transcript {
         }
     }
 
-    /// Whether `id` names a reasoning entry: reasoning rows mount with the bulk
-    /// fold state, both live and on history rebuilds.
-    pub fn is_reasoning(&self, id: &str) -> bool {
+    /// Whether `id` names a reasoning entry that mounts with the bulk fold state,
+    /// both live and on history rebuilds: one that does not default open.
+    pub fn folds_reasoning(&self, id: &str) -> bool {
+        self.preview_rows == 0 && self.is_reasoning(id)
+    }
+
+    fn is_reasoning(&self, id: &str) -> bool {
         self.indices
             .get(id)
             .and_then(|&index| self.entries.get(index))
             .is_some_and(|stored| matches!(stored.typed, HistoryEntry::Reasoning(_)))
     }
 
-    /// Whether the entry `id` defaults open: a question or a `!` command, see [`TranscriptEntry::is_open`].
+    /// Whether the entry `id` defaults open, see [`TranscriptEntry::is_open`].
     pub fn opens_unfolded(&self, id: &str) -> bool {
         self.indices
             .get(id)
             .and_then(|&index| self.entries.get(index))
-            .is_some_and(|stored| grouping::opens_unfolded(&stored.typed))
+            .is_some_and(|stored| grouping::opens_unfolded(&stored.typed, self.preview_rows))
     }
 
     /// Every toggle key Ctrl+O unfolds: each folded group plus each entry a click can
-    /// fold, except questions and `!` commands. The id set does not depend on the group's running state.
+    /// fold, except those that default open. The id set does not depend on the group's running state.
     pub fn expandable_ids(&self) -> Vec<String> {
         let mut ids = Vec::new();
         for value in self.lines() {
             if let Some(group) = value.group.as_ref().filter(|group| group.first) {
                 ids.push(group.key.clone());
             }
-            if self.is_expandable(value.id) && !grouping::opens_unfolded(value.entry) {
+            if self.is_expandable(value.id) && !self.opens_unfolded(value.id) {
                 ids.push(value.id.to_owned());
             }
         }

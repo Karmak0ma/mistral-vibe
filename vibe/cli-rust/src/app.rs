@@ -1346,7 +1346,7 @@ impl App {
         let child = viewed_child
             .as_deref()
             .and_then(|child_id| self.subagents.transcripts.child(child_id));
-        // A folded question or `!` command, and a paste shown in full, are the user's choice, which neither direction overrides.
+        // A folded question, `!` command or open reasoning, and a paste shown in full, are the user's choice, which neither direction overrides.
         expanded.retain(|id| {
             crate::transcript::is_paste_key(id)
                 || self.view.transcript.opens_unfolded(id)
@@ -1381,6 +1381,19 @@ impl App {
         );
     }
 
+    /// Apply `transcript_preview_lines`. A change starts from its default folds: the same ids mean
+    /// "folded" with previews and "open" without for reasoning, so the old set would read reversed.
+    pub fn set_transcript_preview(&mut self, rows: usize) {
+        self.subagents.transcripts.set_preview_rows(rows);
+        if self.view.transcript.set_preview_rows(rows) {
+            self.view.tools_collapsed = true;
+            self.view
+                .expanded
+                .retain(|id| crate::transcript::is_paste_key(id));
+            self.view.transcript_cache.invalidate_layout();
+        }
+    }
+
     /// History (re)builds consult the bulk fold state: while expanded,
     /// every rebuilt group, reasoning row and loop prompt mounts unfolded. Rebuilt
     /// tool results keep their collapsed default, so only group keys, reasoning
@@ -1399,7 +1412,7 @@ impl App {
             if self.view.collapse_turn_details {
                 expanded.extend(self.view.transcript.details_key(value.id));
             }
-            if value.fired_loop.is_some() || self.view.transcript.is_reasoning(value.id) {
+            if value.fired_loop.is_some() || self.view.transcript.folds_reasoning(value.id) {
                 expanded.insert(value.id.to_owned());
             }
         }
