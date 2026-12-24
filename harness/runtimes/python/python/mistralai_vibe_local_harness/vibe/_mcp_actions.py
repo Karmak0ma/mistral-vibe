@@ -28,7 +28,10 @@ class McpToolExecutor:
             group_name: str, tool_name: str, arguments: dict
         ) -> MCPNormalizedResult:
             return await self._runtime.execute(
-                group_name=group_name, tool_name=tool_name, arguments=arguments
+                group_name=group_name,
+                tool_name=tool_name,
+                arguments=arguments,
+                call_id=action.call_id,
             )
 
         return await execute_provided_tool_action(

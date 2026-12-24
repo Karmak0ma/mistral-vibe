@@ -110,6 +110,8 @@ class RustProvidedToolDefinition(RustProtocolModel):
     input_schema: JsonSchema = Field(default_factory=dict)
     output_schema: JsonSchema | None = None
     exposure: Literal["programmatic", "direct", "direct_and_programmatic"]
+    # The name the model calls a direct tool by; omitted means ``name``.
+    direct_name: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class RustConnectorToolGroupMetadata(RustProtocolModel):
@@ -603,6 +605,9 @@ class RustContextSettings(RustProtocolModel):
     catalogs: RustCatalogPlacement | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # A context tool may send the agent model less than the context, so Core
+    # sizes requests by what the provider reports; omitted means it never does.
+    requests_projected: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def _validate_compaction_model_input_modalities(self) -> Self:

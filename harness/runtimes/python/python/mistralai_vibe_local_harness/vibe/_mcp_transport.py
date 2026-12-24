@@ -131,6 +131,9 @@ _VIBE_CLIENT_INFO = _vibe_client_info(
 # The request `_meta` key that tells a Mistral-hosted MCP server which Vibe session made a
 # tool call, so its analytics join the session's own events and traces.
 SESSION_ID_META_KEY = "ai.mistral/session_id"
+# The `_meta` key that tells a context tool's server which of the model's tool calls this
+# is: the `id` that call has in the messages the context tool reads.
+TOOL_CALL_ID_META_KEY = "ai.mistral/tool_call_id"
 
 
 def session_request_meta(session_id: str | None, url: str | None) -> JsonObject | None:
@@ -502,11 +505,19 @@ class _StdioConnection(MCPClientConnection):
             raise _translate_failure(exc, operation="discovery") from exc
 
     async def call_tool(
-        self, name: str, arguments: JsonObject, *, timeout_s: float
+        self,
+        name: str,
+        arguments: JsonObject,
+        *,
+        timeout_s: float,
+        meta: JsonObject | None = None,
     ) -> MCPNormalizedResult:
         try:
             result = await self._session.call_tool(
-                name, cast(dict[str, Any], arguments), read_timeout_seconds=timeout_s
+                name,
+                cast(dict[str, Any], arguments),
+                read_timeout_seconds=timeout_s,
+                meta=cast(Any, meta),
             )
             return _normalize_result(result)
         except asyncio.CancelledError:

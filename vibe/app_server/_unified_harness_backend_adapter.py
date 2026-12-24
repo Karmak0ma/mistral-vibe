@@ -35253,6 +35253,7 @@ def _harness_mcp_catalog(
                 disabled=server.disabled,
                 disabled_tools=server.disabled_tools,
                 project_root=server.project_root,
+                context_tool=server.context_tool,
             )
             for server in started.servers
         ),

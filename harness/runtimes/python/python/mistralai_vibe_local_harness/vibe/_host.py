@@ -164,6 +164,7 @@ from mistralai_vibe_local_harness.vibe._local_actions import (
     streams_provisional_content,
     streams_tool_output,
 )
+from mistralai_vibe_local_harness.vibe._context_tool import ContextToolProjector
 from mistralai_vibe_local_harness.vibe._mcp_actions import McpToolExecutor
 from mistralai_vibe_local_harness.vibe._mcp_models import (
     MCPAuthorizationProvider,
@@ -4512,6 +4513,7 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                 foreign_binding_ids=foreign_ids,
                 provided_tool_modes=provided_tool_modes,
                 declared_tool_groups=lambda: client_tools.group_names,
+                context_projector=_context_projector(mcp_runtime),
             )
             if adapter_config is not None
             or provided_tool_executor is not None
@@ -5190,6 +5192,7 @@ class UnifiedHarnessSessionBackendHost:  # noqa: PLR0904 - implements the app-se
                 foreign_binding_ids=foreign_ids,
                 provided_tool_modes=provided_tool_modes,
                 declared_tool_groups=lambda: client_tools.group_names,
+                context_projector=_context_projector(mcp_runtime),
             )
             if adapter_config is not None
             or provided_tool_executor is not None
@@ -7990,7 +7993,13 @@ def _integration_tool_groups(
                         description=tool.description,
                         input_schema=tool.input_schema,
                         output_schema=tool.output_schema,
-                        exposure="programmatic",
+                        exposure="direct" if tool.direct else "programmatic",
+                        # Core refuses the whole configuration over a direct
+                        # tool named like a built-in or like another one, and
+                        # a server picks its names without knowing them.
+                        direct_name=f"{group.name}__{tool.programmatic_name}"
+                        if tool.direct
+                        else None,
                     )
                     for tool in group.tools
                 ],
@@ -8038,6 +8047,12 @@ def _merge_integration_capabilities(
         },
         deep=True,
     )
+
+
+def _context_projector(mcp_runtime: MCPRuntime | None) -> ContextToolProjector | None:
+    if mcp_runtime is None:
+        return None
+    return ContextToolProjector(mcp_runtime.context_tools)
 
 
 def _own_tool_groups(

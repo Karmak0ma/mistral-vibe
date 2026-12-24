@@ -1211,6 +1211,10 @@ def _server_fingerprint(server: MCPServer) -> str:
         }
     else:
         value = server.model_dump(mode="json", exclude={"env"})
+        # Left out when unset, so the servers configured before the field
+        # existed keep their fingerprint, and with it their cached tools.
+        if server.context_tool is None:
+            del value["context_tool"]
         value["env_names"] = sorted(server.env)
     encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
     return hashlib.sha256(encoded).hexdigest()

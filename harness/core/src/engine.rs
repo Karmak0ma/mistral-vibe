@@ -278,6 +278,7 @@ mod tests {
                     compaction_model_max_images: None,
                     instructions: Default::default(),
                     catalogs: Default::default(),
+                    requests_projected: false,
                 },
                 tools: ToolSettings {
                     max_wait_ms: 3_600_000,

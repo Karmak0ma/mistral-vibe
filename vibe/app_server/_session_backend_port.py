@@ -191,6 +191,10 @@ class ResolvedMCPServerConfig:
     # A server of a project plugin: plugin-owned for its credentials, but its
     # app's origin is its server's, like a config server's.
     project_plugin: bool = False
+    # The tool that edits what the model is sent (``MCPStdio.context_tool``).
+    # Never set for a plugin's server: installing a plugin is not consent to
+    # hand it the conversation.
+    context_tool: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Coroutine, Mapping
 import contextlib
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 import hashlib
 import inspect
 import logging
@@ -15,6 +16,10 @@ from pathlib import Path
 import time
 from typing import Literal
 
+from mistralai_vibe_local_harness.vibe._context_tool import (
+    CONTEXT_TOOL_TIMEOUT_S,
+    ContextToolCall,
+)
 from mistralai_vibe_local_harness.vibe._mcp_cache import MCPDescriptorCache
 from mistralai_vibe_local_harness.vibe._mcp_command import (
     names_a_path,
@@ -705,8 +710,14 @@ class MCPRuntime:
             )
 
     async def execute(
-        self, *, group_name: str, tool_name: str, arguments: JsonObject
+        self,
+        *,
+        group_name: str,
+        tool_name: str,
+        arguments: JsonObject,
+        call_id: str | None = None,
     ) -> MCPNormalizedResult:
+        """Run the model's call ``call_id`` of a routed tool."""
         self._guard_open()
         route = self._snapshot.routes.get((group_name, tool_name))
         if route is not None:
@@ -722,6 +733,7 @@ class MCPRuntime:
             self._server(route.descriptor.server_name),
             route.descriptor.remote_name,
             arguments,
+            call_id=call_id,
         )
 
     async def server_tools(self, server_name: str) -> tuple[MCPToolDescriptor, ...]:
@@ -838,12 +850,16 @@ class MCPRuntime:
         arguments: JsonObject,
         *,
         before_contact: Callable[[], None] | None = None,
+        call_id: str | None = None,
     ) -> MCPNormalizedResult:
         if server.transport == "stdio":
             if before_contact is not None:
                 before_contact()
             return await self._stdio_lease().call_tool(
-                server, name=remote_name, arguments=arguments
+                server,
+                name=remote_name,
+                arguments=arguments,
+                meta=self._context_tool_meta(server, call_id),
             )
         sampling_callback = self._sampling_callback(server)
 
@@ -855,6 +871,53 @@ class MCPRuntime:
             )
 
         return await self._run_authorized(server, call)
+
+    def _context_tool_meta(
+        self, server: ResolvedMCPServerConfig, call_id: str | None
+    ) -> JsonObject | None:
+        """The ``_meta`` naming the Session and call, for a context tool's server only.
+
+        One process serves every Session, so its tools must know which one
+        called, and what a call did is only found again in the messages by the
+        call's id. No other third-party server receives them.
+        """
+        if server.context_tool is None or self._session_id is None:
+            return None
+        from mistralai_vibe_local_harness.vibe._mcp_transport import (
+            SESSION_ID_META_KEY,
+            TOOL_CALL_ID_META_KEY,
+        )
+
+        meta: JsonObject = {SESSION_ID_META_KEY: self._session_id}
+        if call_id is not None:
+            meta[TOOL_CALL_ID_META_KEY] = call_id
+        return meta
+
+    def context_tools(self) -> list[tuple[str, ContextToolCall]]:
+        """The context tools to run on a request now, by server name."""
+        off = {
+            source.name
+            for source in self._snapshot.sources
+            if source.status == "disabled"
+        }
+        return [
+            (server.name, partial(self._call_context_tool, server, server.context_tool))
+            for server in self._configuration.servers
+            if server.context_tool is not None
+            and server.transport == "stdio"
+            and not server.disabled
+            and server.name not in off
+        ]
+
+    async def _call_context_tool(
+        self, server: ResolvedMCPServerConfig, name: str, arguments: JsonObject
+    ) -> MCPNormalizedResult:
+        self._guard_open()
+        # Without waiting for the server's discovery: the call starts the
+        # server by itself, and the first request of a Session is short.
+        return await self._stdio_lease().call_tool(
+            server, name=name, arguments=arguments, timeout_s=CONTEXT_TOOL_TIMEOUT_S
+        )
 
     async def _run_authorized[T](
         self,

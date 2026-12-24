@@ -8,4 +8,5 @@ Welcome to the Mistral Vibe documentation! For basic setup, see the [main README
 - **[ACP Setup](acp-setup.md)** - Setup instructions for using Mistral Vibe with various editors and IDEs that support the Agent Client Protocol.
 - **[Proxy Setup](proxy-setup.md)** - Configure proxy and SSL certificate settings for corporate networks or firewalls.
 - **[Programmatic Mode](programmatic-mode.md)** - `vibe --prompt` options, exit codes, and the experimental agent socket and run server.
+- **[Context Tools](context-tools.md)** - Let an MCP server edit what the model is sent, with an example context manager.
 - **[Managed Shell Tools](managed-shell-tools.md)** - OS-native shell tools and their Windows configuration.

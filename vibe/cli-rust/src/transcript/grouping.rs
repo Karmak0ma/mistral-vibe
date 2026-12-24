@@ -96,16 +96,17 @@ fn uncounted(kind: &str, running: bool) -> Option<&'static str> {
     })
 }
 
-/// Reasoning, hook notices, and agent effects share one group. A user's `!`
+/// Reasoning, most hook notices, and agent effects share one group. A user's `!`
 /// command uses the same effect kind as an agent shell call but stays standalone.
 pub fn groups_with_tools(entry: &HistoryEntry) -> bool {
     match entry {
         HistoryEntry::Reasoning(_) => true,
-        HistoryEntry::Notice(notice) => notice
-            .detail
-            .as_ref()
-            .and_then(|detail| detail.kind.as_deref())
-            .is_some_and(|kind| kind.starts_with("hook_")),
+        // Not a pre-agent hook's line: it belongs to the prompt, and one that blocked the prompt
+        // is the only answer the user gets, so no folded group may hold it.
+        HistoryEntry::Notice(notice) => notice.detail.as_ref().is_some_and(|detail| {
+            let hook = |kind: &str| kind.starts_with("hook_");
+            detail.kind.as_deref().is_some_and(hook) && detail.scope.as_deref() != Some("pre_agent")
+        }),
         HistoryEntry::Effect(effect) => {
             let Some(detail) = effect.detail.as_ref() else {
                 return true;

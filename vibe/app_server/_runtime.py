@@ -2652,6 +2652,7 @@ class HarnessProcess:
                     output_room=output_room(
                         facts.agent.context_window, facts.agent.compaction_threshold
                     ),
+                    context_window=facts.agent.context_window,
                     reasoning=facts.agent_reasoning,
                     picks_own_sampling=facts.agent_picks_own_sampling,
                     pricing=completion_pricing(model),
@@ -3497,6 +3498,12 @@ class HarnessProcess:
                                     model_facts.agent, model_facts.compaction
                                 )
                             ),
+                            requests_projected=any(
+                                isinstance(server, MCPStdio)
+                                and server.context_tool is not None
+                                and not server.disabled
+                                for server in config.mcp_servers
+                            ),
                         ),
                         tools=RustToolSettings(
                             # The local Runtime answers `self.wait` from committed
@@ -3582,6 +3589,7 @@ class HarnessProcess:
                             model_facts.agent.context_window,
                             model_facts.agent.compaction_threshold,
                         ),
+                        context_window=model_facts.agent.context_window,
                         reasoning=model_facts.agent_reasoning,
                         picks_own_sampling=model_facts.agent_picks_own_sampling,
                         pricing=completion_pricing(active_model),
@@ -3601,6 +3609,9 @@ class HarnessProcess:
                             model_facts.compaction.context_window,
                             model_facts.agent.compaction_threshold,
                         ),
+                        # Set like the agent's: when the two routes are equal,
+                        # compaction follows a switch of the model.
+                        context_window=model_facts.compaction.context_window,
                         reasoning=model_facts.compaction_reasoning,
                         picks_own_sampling=model_facts.compaction_picks_own_sampling,
                         pricing=completion_pricing(compaction_model),

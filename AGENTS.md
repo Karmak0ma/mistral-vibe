@@ -30,6 +30,7 @@ Before architecture-affecting changes, read [0002 Ownership Boundaries](docs/adr
 | Registry skill resolution, the machine's skill store, its sync, leases or cleanup, or the sandbox copy of registry skills | [0021 Registry Skills Resolution and Store](docs/adr/0021-registry-skills-resolution-and-store.md) |
 | Starting, finding or connecting to the shared app server, its socket or named pipe, the hello handshake, its access checks, which connection may write to a session, keeping a CLI session running in the background or taking it back, or which commands keep a private app server | [0023 Shared App Server](docs/adr/0023-shared-app-server.md) |
 | The local OS sandbox: `[sandbox]` settings, filesystem or network rules, the Workspace base profile, escaping the sandbox, the sandbox network proxy, or wrapping a command or file tool in Seatbelt, bubblewrap or the Windows sandbox user | [0024 Local OS Sandbox](docs/adr/0024-local-os-sandbox.md) |
+| Letting an MCP server edit what the model is sent, `context_tool`, or how the compaction check sizes such a request | [0025 Context Tools](docs/adr/0025-context-tools.md) |
 
 Superseded records: [0003](docs/adr/0003-event-driven-agent-loop.md) → 0009; [0011](docs/adr/0011-unified-harness-backend.md) → 0002. Their paths remain for existing links.
 

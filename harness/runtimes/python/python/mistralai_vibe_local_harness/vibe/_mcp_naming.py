@@ -116,6 +116,10 @@ def _tool_descriptor(
         server, remote.remote_name, display_name, tool_filter
     )
     visibility = mcp_tool_visibility(remote.meta)
+    # The Runtime calls the context tool itself; the model has no use for it.
+    model_visible = (
+        MODEL_AUDIENCE in visibility and remote.remote_name != server.context_tool
+    )
     return MCPToolDescriptor(
         server_name=server.name,
         remote_name=remote.remote_name,
@@ -130,11 +134,12 @@ def _tool_descriptor(
         # tool is left out, and the server's other tools stay routed.
         enabled=not user_disabled
         and not type_is_not_object(remote.input_schema)
-        and MODEL_AUDIENCE in visibility,
+        and model_visible,
         meta=remote.meta,
         user_disabled=user_disabled,
-        model_visible=MODEL_AUDIENCE in visibility,
+        model_visible=model_visible,
         app_visible=APP_AUDIENCE in visibility,
+        direct=server.context_tool is not None,
     )
 
 

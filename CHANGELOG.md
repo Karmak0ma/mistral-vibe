@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `context_tool` on a stdio MCP server names a tool that Vibe calls before each model call to edit what the model is sent, for extensions that manage the context. The session's history does not change. `docs/context-tools.md` has the contract, and an example context manager
+
+### Changed
+
+- In the CLI, the message of a `pre_agent` hook that blocks a prompt is shown whole and outside folded tool groups, so a hook can answer a command
+
 ## [3.2.8] - 2026-12-22
 
 ### Added

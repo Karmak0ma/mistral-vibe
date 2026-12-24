@@ -57,7 +57,13 @@ _HOST_PREFIXES_TO_DROP = {"mcp", "www"}
 _GENERIC_ALIAS_SEGMENTS = {"api", "mcp", "server"}
 _LEADING_HOST_PREFIX_LABEL_MIN_COUNT = 3
 _MCP_SERVER_ADAPTER = TypeAdapter(MCPServer)
-_USER_MANAGED_FIELDS = {"prompt", "sampling_enabled", "disabled", "disabled_tools"}
+_USER_MANAGED_FIELDS = {
+    "prompt",
+    "sampling_enabled",
+    "disabled",
+    "disabled_tools",
+    "context_tool",
+}
 
 
 async def persist_oauth_mcp_server(

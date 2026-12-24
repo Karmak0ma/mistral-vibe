@@ -90,6 +90,10 @@ class ResolvedMCPServerConfig:
     sampling_enabled: bool = False
     disabled: bool = False
     disabled_tools: frozenset[str] = frozenset()
+    # The tool the Runtime calls before each agent model call to edit what is
+    # sent; see ``_context_tool``. Naming it is consent to give this server
+    # the conversation, so only configuration sets it, never the server.
+    context_tool: str | None = None
     # The project whose config declares the server, if one does: the same
     # command there is another program, so its app another one.
     project_root: Path | None = None
@@ -323,6 +327,10 @@ class MCPToolDescriptor:
     # server's MCP App, or both.
     model_visible: bool = True
     app_visible: bool = True
+    # The model calls the tool by itself, not from a program it runs. A context
+    # tool's server needs its other tools' calls in the messages, where it
+    # reads back what the model asked of it.
+    direct: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -447,7 +455,12 @@ class MCPClientConnection(Protocol):
     async def list_tools(self) -> tuple[MCPRemoteToolDescriptor, ...]: ...
 
     async def call_tool(
-        self, name: str, arguments: JsonObject, *, timeout_s: float
+        self,
+        name: str,
+        arguments: JsonObject,
+        *,
+        timeout_s: float,
+        meta: JsonObject | None = None,
     ) -> MCPNormalizedResult: ...
 
     async def read_resource(self, uri: str, *, timeout_s: float) -> JsonObject: ...

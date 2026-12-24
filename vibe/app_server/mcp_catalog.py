@@ -779,6 +779,7 @@ class MCPCatalogService:
                 "project_root": None
                 if server.project_root is None
                 else str(server.project_root),
+                "context_tool": server.context_tool,
             }
             for server in resolved
         ]
@@ -810,6 +811,7 @@ class MCPCatalogService:
                 sampling_enabled=server.sampling_enabled,
                 disabled=server.disabled,
                 disabled_tools=frozenset(server.disabled_tools),
+                context_tool=server.context_tool,
             )
         return ResolvedMCPServerConfig(
             name=server.name,

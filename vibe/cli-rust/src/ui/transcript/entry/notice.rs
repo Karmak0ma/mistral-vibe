@@ -141,10 +141,14 @@ pub(super) fn hook_rows(detail: &NoticeDetail, width: u16) -> LinkedLines {
     let body = format!("[{hook_name}] {content}");
     let body_width = width.saturating_sub(2) as usize;
     // `.hook-system-content`: `max-height: 3; overflow: hidden`, wrapping inside
-    // the icon column's two cells.
+    // the icon column's two cells. A pre-agent hook that blocked the prompt is
+    // shown whole: its text stands in for the model's answer.
+    let answers =
+        detail.scope.as_deref() == Some("pre_agent") && detail.status.as_deref() == Some("error");
+    let max_rows = if answers { usize::MAX } else { 3 };
     let rows: Vec<_> = fold::wrap_hard(&body, body_width)
         .into_iter()
-        .take(3)
+        .take(max_rows)
         .collect();
     let style = theme::muted_style();
     for (index, (row, gap)) in rows.into_iter().enumerate() {

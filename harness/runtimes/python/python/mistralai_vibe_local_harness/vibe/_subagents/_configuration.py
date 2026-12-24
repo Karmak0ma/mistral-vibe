@@ -768,6 +768,13 @@ def _integration_authority(
                 "sampling_enabled": server.sampling_enabled,
                 "disabled": server.disabled,
                 "disabled_tools": sorted(server.disabled_tools),
+                # Only when set: a saved child compares this digest, and one
+                # saved before the field existed must still match.
+                **(
+                    {}
+                    if server.context_tool is None
+                    else {"context_tool": server.context_tool}
+                ),
             },
         )
         mcp.append({

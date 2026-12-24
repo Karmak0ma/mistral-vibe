@@ -753,6 +753,14 @@ tool search matches it, and the agent sees it as guidance once one of the
 server's tools is found in a turn. To make the agent reach for a niche server
 reliably, say in `AGENTS.md` which server to use for which requests.
 
+A stdio server can manage the context: `context_tool = "transform_context"`
+names a tool of it that Vibe calls before each model call, with the
+conversation, to edit what the model is sent. The history does not change. The
+model does not see that tool, and calls the server's other tools directly, as
+`mcp_<server>__<tool>`. Only `config.toml` can set it, not a plugin, and only
+for a server trusted with the whole conversation. The experimental target
+runtime ignores it.
+
 HTTP MCP servers can use either static auth or OAuth:
 
 - Static auth: legacy `api_key_env` / `headers` keys still work and are

@@ -935,6 +935,9 @@ _KNOWN_CORE_FIELDS = {
         "instructions",
         "model_facts",
         "notifications",
+        # Whether an MCP server edits requests (`context_tool`). It follows the
+        # servers, not the model: a model switch keeps it.
+        "requests_projected",
     }),
 }
 

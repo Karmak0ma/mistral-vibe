@@ -709,6 +709,13 @@ class MCPStdio(_MCPBase):
     cwd: str | None = Field(
         default=None, description="Working directory for the MCP server process."
     )
+    context_tool: str | None = Field(
+        default=None,
+        min_length=1,
+        description="A tool of this server that Vibe calls before each model "
+        "call to edit what the model is sent. It receives the conversation. The "
+        "session's history does not change.",
+    )
 
     def argv(self) -> list[str]:
         base = (

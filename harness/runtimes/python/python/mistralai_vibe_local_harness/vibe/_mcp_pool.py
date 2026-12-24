@@ -56,6 +56,7 @@ class _Request:
     arguments: JsonObject | None
     deadline: float
     future: asyncio.Future[object]
+    meta: JsonObject | None = None
 
 
 class _PooledConnection:
@@ -97,12 +98,17 @@ class _PooledConnection:
         return result
 
     async def call_tool(
-        self, name: str, arguments: JsonObject, *, timeout_s: float | None = None
+        self,
+        name: str,
+        arguments: JsonObject,
+        *,
+        timeout_s: float | None = None,
+        meta: JsonObject | None = None,
     ) -> MCPNormalizedResult:
         effective_timeout = (
             self._server.tool_timeout_s if timeout_s is None else timeout_s
         )
-        result = await self._request("call", name, arguments, effective_timeout)
+        result = await self._request("call", name, arguments, effective_timeout, meta)
         if not isinstance(result, MCPNormalizedResult):
             raise TypeError("MCP call request returned an invalid result")
         return result
@@ -124,13 +130,16 @@ class _PooledConnection:
         name: str | None,
         arguments: JsonObject | None,
         timeout_s: float,
+        meta: JsonObject | None = None,
     ) -> object:
         if self._closing:
             raise MCPTransportDisconnected("MCP stdio connection closed")
         self._ensure_worker()
         deadline = self._clock() + timeout_s
         future: asyncio.Future[object] = asyncio.get_running_loop().create_future()
-        await self._requests.put(_Request(kind, name, arguments, deadline, future))
+        await self._requests.put(
+            _Request(kind, name, arguments, deadline, future, meta)
+        )
         try:
             return await asyncio.wait_for(future, timeout=timeout_s)
         except TimeoutError as exc:
@@ -245,7 +254,7 @@ class _PooledConnection:
         if request.name is None or request.arguments is None:
             raise TypeError("MCP call request is incomplete")
         return await connection.call_tool(
-            request.name, request.arguments, timeout_s=remaining
+            request.name, request.arguments, timeout_s=remaining, meta=request.meta
         )
 
     def _guard_crash_state(self) -> None:
@@ -543,11 +552,20 @@ class MCPStdioPoolLease:
                 await self.close_server(server)
 
     async def call_tool(
-        self, server: ResolvedMCPServerConfig, *, name: str, arguments: JsonObject
+        self,
+        server: ResolvedMCPServerConfig,
+        *,
+        name: str,
+        arguments: JsonObject,
+        timeout_s: float | None = None,
+        meta: JsonObject | None = None,
     ) -> MCPNormalizedResult:
         connection = await self._pool.acquire(self, server)
         return await connection.call_tool(
-            name, arguments, timeout_s=server.tool_timeout_s
+            name,
+            arguments,
+            timeout_s=server.tool_timeout_s if timeout_s is None else timeout_s,
+            meta=meta,
         )
 
     async def read_resource(
