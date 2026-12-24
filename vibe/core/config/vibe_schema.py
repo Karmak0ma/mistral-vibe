@@ -1703,7 +1703,8 @@ class VibeConfigSchema(ConfigSchema):  # noqa: PLR0904 - the effective config re
         default_factory=ExtensionsConfig,
         description=(
             "Python extensions in ~/.vibe/extensions: 'disabled' names those not to"
-            " load, and 'max_messages' limits what they send the agent between two"
+            " load, 'disabled_in_subagents' those only a subagent in a process of its"
+            " own goes without, and 'max_messages' limits what they send the agent between two"
             " messages of yours (0 for no limit). Only your config.toml sets them;"
             " a project's cannot."
         ),

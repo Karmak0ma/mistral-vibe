@@ -155,14 +155,21 @@ pub(crate) fn reduce(
             },
             determinism,
         ),
-        HarnessCommand::CompletionSucceeded { action_id, result } => dispatch(
-            state,
-            TurnEvent::Completion {
-                action_id,
-                result: Ok(result),
-            },
-            determinism,
-        ),
+        HarnessCommand::CompletionSucceeded {
+            action_id,
+            result,
+            holds_compaction,
+        } => {
+            state.compaction_held = holds_compaction;
+            dispatch(
+                state,
+                TurnEvent::Completion {
+                    action_id,
+                    result: Ok(result),
+                },
+                determinism,
+            )
+        }
         HarnessCommand::CompletionFailed { action_id, error } => dispatch(
             state,
             TurnEvent::Completion {

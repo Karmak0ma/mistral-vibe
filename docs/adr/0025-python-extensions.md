@@ -34,7 +34,10 @@ only module that knows both the API and the Runtime. Its contract is
 - **Only handlers take turns.** Tools and commands run side by side, or a tool that
   waits would hold up the one that ends the wait.
 - **Core compacts by reported size** when a request may be smaller than the
-  history (`requests_projected`).
+  history (`requests_projected`), and not at all by itself while an extension says
+  with each request that it manages the context (`holds_compaction`). A provider's
+  refusal of a request that is too long still compacts, so a wrong promise costs one
+  refused request and not the session.
 
 ## Rationale
 

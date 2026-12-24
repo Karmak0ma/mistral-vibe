@@ -74,7 +74,8 @@ def extension(vibe):
     command("endless", lambda session: (
         session.state.update(endless=True), session.send("first of many")))
     command("facts", lambda session: log(
-        session, "facts", f"{session.interactive} {session.approval_policy}"))
+        session, "facts", session.interactive, session.approval_policy, session.model,
+        [session.folder_trust(session.cwd / name) for name in ("ours", "yours", "no")]))
 """
 
 
@@ -109,6 +110,14 @@ def test_an_extension_controls_an_open_session(
     (folder / "demo.py").write_text(_EXTENSION)
     with (folder.parent / "config.toml").open("a") as config:
         config.write(f"\n[extensions]\nmax_messages = {_MAX_MESSAGES}\n")
+    # One the user trusted, one with something to ask about, and one without.
+    for name in ("ours", "yours", "no"):
+        (e2e_workdir / name).mkdir()
+    for name in ("ours", "yours"):
+        (e2e_workdir / name / "AGENTS.md").write_text("Be brief.")
+    (folder.parent / "trusted_folders.toml").write_text(
+        f'trusted = ["{(e2e_workdir / "ours").resolve()}"]\nuntrusted = []\n'
+    )
     log = e2e_workdir / "log.txt"
     requests = streaming_mock_server.requests
 
@@ -179,7 +188,8 @@ def test_an_extension_controls_an_open_session(
         )
         assert len(requests) - before == _MAX_MESSAGES
 
-    assert '["facts", "True accept-edits"]' in lines()
+    trust = '["trusted", "undecided", "untrusted"]'
+    assert f'["facts", true, "accept-edits", "mock-model", {trust}]' in lines()
     # Vibe's own subagents are off, the extension's tools are there.
     assert "demo__wait" in str(requests[0].get("tools"))
     assert "tools.agents" not in str(requests[0])
@@ -205,8 +215,16 @@ def test_the_end_of_a_run_without_a_terminal_is_reported(
         "            str(session.interactive), event.outcome, event.text,\n"
         "            str(event.error)]))\n"
     )
+    # Told of the session although it listens to nothing that happens in it.
+    (folder / "early.py").write_text(
+        "def extension(vibe):\n"
+        "    vibe.on('session_start')(\n"
+        "        lambda event, session: (session.cwd / 'early.txt').touch())\n"
+    )
 
     run_vibe_headless(e2e_workdir, ["-p", "hello there"])
+
+    assert (e2e_workdir / "early.txt").exists()
 
     assert (e2e_workdir / "log.txt").read_text() == (
         "False|completed|Reply to: hello there|None"

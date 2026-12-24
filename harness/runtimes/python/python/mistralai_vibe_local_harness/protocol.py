@@ -2054,6 +2054,9 @@ class RustCompletionSucceededEvent(RustProtocolModel):
     type: Literal["completion_succeeded"] = "completion_succeeded"
     action_id: str
     result: RustCompletionResult
+    # The automatic compaction leaves a Session with projected requests alone until
+    # a completion comes without it.
+    holds_compaction: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class RustCompletionFailedEvent(RustProtocolModel):

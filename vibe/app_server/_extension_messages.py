@@ -24,6 +24,7 @@ import asyncio
 from collections.abc import Coroutine
 from dataclasses import dataclass
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from uuid import uuid4
 
@@ -52,7 +53,8 @@ from vibe.app_server.protocol import (
     TurnInterruptParams,
     TurnSteerParams,
 )
-from vibe.extensions import TurnOutcome, TurnSettledEvent
+from vibe.core.trusted_folders import maybe_build_workspace_trust_prompt
+from vibe.extensions import FolderTrust, TurnOutcome, TurnSettledEvent
 from vibe.user_content import UserDisplayContent
 
 if TYPE_CHECKING:
@@ -103,6 +105,20 @@ class ExtensionMessages(SessionFollowerConsumer):
     def approval_policy(self) -> str:
         _, policy = self._adapter._active_selection_names()
         return policy or ""
+
+    @property
+    def model(self) -> str:
+        return (
+            self._adapter._context.config_orchestrator.config.get_active_model().alias
+        )
+
+    def folder_trust(self, folder: Path) -> FolderTrust:
+        # The session's own store: it also knows what was trusted for this session.
+        store = self._adapter._context.harness_files.trust_store
+        if store.is_trusted(folder):
+            return "trusted"
+        asks = maybe_build_workspace_trust_prompt(folder, manager=store) is not None
+        return "undecided" if asks else "untrusted"
 
     def send(self, text: str, *, wake: bool) -> None:
         self._from_any_thread().call_soon_threadsafe(self._post, _Message(text, wake))

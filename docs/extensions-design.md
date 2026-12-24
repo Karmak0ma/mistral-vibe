@@ -1,6 +1,6 @@
 # Design: extensions, version 2 (stages 1 to 3)
 
-Status: stages 1 and 2 are built, stage 3 is not. The contract of what exists is
+Status: all three are built. The contract of what exists is
 [extensions.md](extensions.md).
 
 Goal: extensions in this personal fork that can do what the owner's pi extensions
@@ -76,7 +76,7 @@ checked: Core accepts new settings and tools for an open session.
 ```toml
 [extensions]
 disabled = ["name"]
-disabled_in_subagents = ["name"]  # stage 3
+disabled_in_subagents = ["name"]
 ```
 
 A subagent in a Herdr pane is a full `vibe` process with the same Vibe home, so it
@@ -166,10 +166,10 @@ files, and Herdr is used only to open, close and check panes.
 The same extension runs in both. Each task has a folder, readable by the user only:
 
 ```text
-<extension data>/tasks/<task id>/
-  task.json      session ID, agent, pane, folder, parent session
+<extension data>/children/<parent session>/<child session>/
+  child.json     agent, pane, folder, and its tasks with their results
   prompt.txt     the task
-  inbox.jsonl    parent to child: a message, or an interruption
+  interrupt      parent to child: there while the turn must stop
   events.jsonl   child to parent: started, settled with outcome and text
 ```
 
@@ -178,14 +178,15 @@ The same extension runs in both. Each task has a folder, readable by the user on
   `VIBE_SUBAGENT_DIR=<folder>`.
 - The child reports only for the session with that ID. Its shell commands inherit
   the variable, so a `vibe -p` started there must not report as the subagent.
-- The child writes `turn_settled` to `events.jsonl`, and turns lines of
-  `inbox.jsonl` into `session.send(...)` or `session.interrupt()`.
+- The child writes `turn_settled` to `events.jsonl`, and answers `interrupt` with
+  `session.interrupt()`.
 - Files survive a restart of the parent, which then finds its children again. A
   socket would not. Both sides look for new lines every 0.2 s.
 
-- The user presses Esc in a child's pane: Vibe then no longer lets `session.send` start a
-  turn there. The parent continues such a child, and one that got `max_messages` messages, by closing
-  the pane and using `--resume` in a new one, where the request counts as typed.
+- A follow-up closes the pane, if it is still open, and uses `--resume` in a new one,
+  where the request counts as typed. Sending it to the open session with
+  `session.send` was planned first. It would have been a second way for one thing,
+  and Vibe holds such messages back once the user pressed Esc there.
 
 ### Tools
 
@@ -194,7 +195,7 @@ The names and behaviour follow `subagents-vflo`.
 | Tool | Behaviour |
 | --- | --- |
 | `subagent(tasks[], async)` | Up to 8 tasks, 4 at a time. Waits, or returns IDs at once |
-| `subagent_continue(taskId, task, async)` | Next request to the same child, in its pane or with `--resume` in a new one |
+| `subagent_continue(taskId, task, async)` | Next request to the same child, with `--resume` in a new pane |
 | `subagent_status(ids)` | States, without output |
 | `subagent_wait(ids, timeoutSeconds)` | Waits for background tasks |
 | `subagent_cancel(ids, kill)` | Pause by default, or kill |
@@ -205,10 +206,10 @@ The names and behaviour follow `subagents-vflo`.
   have ended. In `vibe -p` and in a subagent, an `async` call runs blocking and its
   result says so. The parent takes the end of a subagent's turn as the result, so a
   subagent that answers "started in the background" would lose the real one.
-- **Pause** writes an interruption to the inbox. If the child does not settle within
+- **Pause** creates `interrupt`. If the child does not settle within
   10 s it is killed, and the result says so.
-- **Kill** closes the pane, and first the panes of the child's own subagents, deepest
-  first. The saved sessions stay and can be continued.
+- **Kill** closes the pane, and then those of the child's own subagents, from the top:
+  a child that is still there would answer to the end of its own, and start others. The saved sessions stay and can be continued.
 - **Esc in the parent** while it waits pauses the children it waits for.
 - **A child that dies**: the parent checks the pane every 2 s. A pane that is gone,
   or back at the shell, fails the task and keeps its last output.
@@ -219,12 +220,13 @@ The names and behaviour follow `subagents-vflo`.
 
 Built in: `explore` (reads only) and `build`. The user adds Markdown files in
 `~/.vibe/extension-data/subagents/agents/`, in the format of `subagents-vflo`:
-`name`, `description`, `model`, `thinking`, `subagents` and `disabled_tools`, with the
+`name`, `description`, `model`, `thinking`, `subagents`, `tools` and `disabled_tools`, with the
 instructions as the text.
 
 - Model, thinking and tools become `--model`, `--thinking` and `--disabled-tools`.
-  `--enabled-tools` limits tools only in `vibe -p`, so a list of allowed tools is not
-  possible this way.
+  `--enabled-tools` limits tools only in `vibe -p`, so the child's extension checks a
+  list of allowed tools before each call.
+- A trusted project adds agents in `.vibe/agents/*.md`.
 - `--system-prompt-file` also works only in `vibe -p`. The child's extension adds the
   instructions to the system prompt with a `context` edit, the same on each request.
 - Vibe's own agent files are not used: `--agent` refuses those of type `subagent`.
@@ -233,12 +235,16 @@ instructions as the text.
 
 - **Approvals**: a child starts with the parent's `approval_policy`. The user
   answers its questions in its pane.
-- **Trust**: `--trust` is passed only when the child's folder is the parent's or
-  inside it. Otherwise Vibe asks in the pane.
+- **Trust**: a child trusts its folder when the user does. In a folder without a
+  decision the task is refused: Vibe would ask in a pane that nobody may look at.
+- **Compaction**: DCP needs Vibe not to summarize the history at its threshold, so an
+  extension can hold that off (`EditMessages.hold_compaction`).
+- **When the parent closes**, running children are killed. After a crash or a `/reload`
+  they go on, and the parent finds them again.
 - **Nesting**: a child gets these tools when its agent allows it: `build` does,
   `explore` does not, and an agent file says `subagents: true`. The limit is 3
   levels, as in `subagents-vflo`. `VIBE_SUBAGENT_DEPTH` carries the level, so that a
-  `vibe` started by a child's shell command counts too. `task.json` names the parent
+  `vibe` started by a child's shell command counts too. The folders name the parent
   task, which is how a kill finds the descendants.
 - **Layout**: the first child opens to the right, the next ones below it. Focus stays
   with the parent.

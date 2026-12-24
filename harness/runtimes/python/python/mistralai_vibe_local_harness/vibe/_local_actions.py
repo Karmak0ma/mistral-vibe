@@ -1227,16 +1227,17 @@ class _LocalActionState:
         action: RustLLMCallAction,
         messages: list[RustMessage],
         route: LocalModelRoute,
-    ) -> list[RustMessage]:
-        """The messages a request sends, once the projections edited them.
+    ) -> tuple[list[RustMessage], bool]:
+        """The messages a request sends, once the projections edited them, and
+        whether one of them holds off the automatic compaction.
 
         ``self._messages`` keeps the whole context: smart approve judges calls
         against it.
         """
         projector = self._context_projector
         if projector is None:
-            return messages
-        projected, notices = await projector.project(
+            return messages, False
+        projected = await projector.project(
             ContextProjectionRequest(
                 session_id=self._session_id,
                 turn_id=action.turn_id,
@@ -1249,12 +1250,12 @@ class _LocalActionState:
             ),
             messages,
         )
-        if notices:
+        if projected.notices:
             # Shown as a pre_llm hook's warning is: both act before a model
             # call, and clients draw a hook's notice inside its run.
             run = partial(HookNoticeData, scope="pre_llm", turn_id=action.turn_id)
             await self._emit_notice(run(kind="hook_run_started"))
-            for notice in notices:
+            for notice in projected.notices:
                 await self._emit_notice(
                     run(
                         kind="hook_completed",
@@ -1264,7 +1265,7 @@ class _LocalActionState:
                     )
                 )
             await self._emit_notice(run(kind="hook_run_completed"))
-        return projected
+        return projected.messages, projected.holds_compaction
 
     async def _track_llm(
         self,
@@ -1328,7 +1329,7 @@ class _LocalActionState:
                     )
                 except Exception:
                     logger.debug("Model execution capture failed", exc_info=True)
-            shown = await self._projected(
+            shown, holds_compaction = await self._projected(
                 action, show_context(self._messages), request_route(action, config)
             )
             coro = execute_completion(
@@ -1344,6 +1345,8 @@ class _LocalActionState:
                 event, RustCompletionSucceededEvent
             ):
                 self._context_tokens = event.result.usage.total_tokens
+                if holds_compaction:
+                    event = event.model_copy(update={"holds_compaction": True})
             return event
         if (
             isinstance(action, RustProvidedToolCallAction)

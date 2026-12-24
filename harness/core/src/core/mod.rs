@@ -233,6 +233,7 @@ pub(crate) fn initial_state_with_history(
         estimate_correction: EstimateCorrection::NONE,
         exact_request_tokens: None,
         rebuilt_since_reply: false,
+        compaction_held: true,
         committed_token_usage: None,
         turn_token_usage: None,
         turn: TurnState::Idle,

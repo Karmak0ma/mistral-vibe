@@ -137,8 +137,9 @@ async def test_a_failing_handler_changes_nothing_and_is_told_once(
     first = await _project(host, _MESSAGES)
     second = await _project(host, _MESSAGES)
 
-    assert first == {"edits": [], "notices": ["sick: KeyError: 'oops'"]}
-    assert second == {"edits": [], "notices": []}
+    assert first["edits"] == second["edits"] == []
+    assert first["notices"] == ["sick: KeyError: 'oops'"]
+    assert second["notices"] == []
 
 
 @pytest.mark.asyncio
@@ -287,6 +288,13 @@ async def test_tools_run_side_by_side_and_learn_that_they_were_cancelled(
     assert sorted(stopped) == ["async", "thread"]
 
 
+_COMMAND = """
+from vibe.extensions import Command
+
+def extension(vibe):
+    vibe.register_command(Command("{name}", "", lambda args, session: None))
+"""
+
 _NOTES = """
 from vibe.extensions import Tool
 
@@ -300,10 +308,12 @@ def extension(vibe):
     def context(event, session):
         pass
 
-    @vibe.on("session_end")
-    def end(event, session):
-        with open(session.cwd / "ended.txt", "a") as file:
-            file.write("{version} " + event.reason + "\\n")
+    def log(session, what):
+        with open(session.cwd / "log.txt", "a") as file:
+            file.write("{version} " + what + "\\n")
+
+    vibe.on("session_start")(lambda event, session: log(session, "start"))
+    vibe.on("session_end")(lambda event, session: log(session, event.reason))
 """
 
 
@@ -332,6 +342,8 @@ async def test_a_reload_replaces_extensions_under_an_open_session(
     notes.write_text(_NOTES.format(version="second"))
     (tmp_path / "config.toml").write_text('[extensions]\ndisabled = ["extra"]\n')
     await host.reload()
+    # At once, and not at the next event: it may have work to go on with.
+    begun = (tmp_path / "log.txt").read_text()
     second = await run(_call("notes__version"))
     disabled = await run(_call("extra__version"))
     await host.end_session("one")
@@ -343,8 +355,32 @@ async def test_a_reload_replaces_extensions_under_an_open_session(
     assert second == ToolSucceeded(text="second ['first', 'first', 'second']")
     assert isinstance(disabled, ToolFailed)
     assert host.issues == []
-    assert sorted((tmp_path / "ended.txt").read_text().splitlines()) == [
+    assert "second start" in begun
+    assert sorted((tmp_path / "log.txt").read_text().splitlines()) == [
         "extra reload",
+        "extra start",
         "first reload",
+        "first start",
         "second closed",
+        "second start",
     ]
+
+
+@pytest.mark.parametrize(
+    ("depth", "loaded"), [("0", ["guard", "notes"]), ("1", ["guard"])]
+)
+def test_a_subagent_goes_without_some_extensions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, depth: str, loaded: list[str]
+) -> None:
+    folder = tmp_path / "extensions"
+    folder.mkdir()
+    for name in ("guard", "notes"):
+        (folder / f"{name}.py").write_text(_COMMAND.format(name=name))
+    (tmp_path / "config.toml").write_text(
+        '[extensions]\ndisabled_in_subagents = ["notes"]\n'
+    )
+    monkeypatch.setenv("VIBE_SUBAGENT_DEPTH", depth)
+
+    host = ExtensionHost.installed(tmp_path)
+
+    assert [command.name for command in host.commands] == loaded

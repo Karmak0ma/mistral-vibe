@@ -44,14 +44,13 @@ pub(crate) fn model_input_reaches_compaction_threshold(
     let Some(limits) = CompactionLimits::from_settings(&state.config().settings.context) else {
         return Ok(false);
     };
-    // Nothing measured a projected request yet, such as after a rewind, and the
-    // whole context would over-count it: compacting on that guess would throw
-    // away history the request may not even hold. Send it. If it is too large,
-    // the provider refuses it and that refusal compacts.
-    if state.config().settings.context.requests_projected
-        && state.last_reported_context_tokens.is_none()
-        && !state.rebuilt_since_reply
-    {
+    // Send a projected request when its projection manages the context, and when
+    // nothing measured one yet, such as after a rewind: the whole context would
+    // over-count it, and compacting on that guess would throw away history the
+    // request may not even hold. If it is too large, the provider refuses it and
+    // that refusal compacts.
+    let unmeasured = state.last_reported_context_tokens.is_none() && !state.rebuilt_since_reply;
+    if state.config().settings.context.requests_projected && (state.compaction_held || unmeasured) {
         return Ok(false);
     }
     Ok(corrected_model_input_tokens(state)? >= limits.threshold)
@@ -427,9 +426,13 @@ mod tests {
         });
         assert!(!model_input_reaches_compaction_threshold(&state).unwrap());
 
-        // A report past the threshold still compacts: the projection is not
-        // keeping the request small.
+        // A report past the threshold still compacts, unless the projection
+        // manages the context.
         state.last_reported_context_tokens = Some(whole);
+        assert!(!state.compaction_held);
+        state.compaction_held = true;
+        assert!(!model_input_reaches_compaction_threshold(&state).unwrap());
+        state.compaction_held = false;
         assert!(model_input_reaches_compaction_threshold(&state).unwrap());
 
         // With no report, the size is unknown, not the whole context's.

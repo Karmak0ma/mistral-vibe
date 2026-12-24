@@ -117,6 +117,9 @@ _HOOK_POINTS: Final = {
     "turn_end": "post_agent_turn",
 }
 _OFF_VARIABLE: Final = "VIBE_NO_EXTENSIONS"
+# How deep this process is among subagents that run as a Vibe of their own. Set by
+# the extension that starts them, and inherited by what they start.
+_SUBAGENT_DEPTH_VARIABLE: Final = "VIBE_SUBAGENT_DEPTH"
 _STATE_DIRNAME: Final = "extensions"
 _MODULE_PREFIX: Final = "vibe_extension_"
 _NAME: Final = re.compile(r"[a-z][a-z0-9_]*")
@@ -225,11 +228,28 @@ class ExtensionHost:
             # work in a session for an extension that is about to go.
             self._extensions = {api.name: api for api in loaded}
             ended: list[_Running] = []
-            for session in self._sessions.values():
+            replaced: list[tuple[str, ExtensionAPI]] = []
+            for session_id, session in self._sessions.items():
                 for name, running in list(session.running.items()):
                     if self._extensions.get(name) is not running.api:
                         ended.append(session.running.pop(name))
+                        if api := self._extensions.get(name):
+                            replaced.append((session_id, api))
             await self._end(ended, SessionEndEvent("reload"))
+            # Now and not at the next event: the old version may have stopped work
+            # that the new one has to go on with.
+            await asyncio.gather(*(self._begin(*each) for each in replaced))
+
+    async def _begin(self, session_id: str, api: ExtensionAPI) -> None:
+        try:
+            running = self._open(session_id, api)
+        except RuntimeError:
+            return  # The session closed in the meantime.
+        try:
+            async with running.lock:
+                await _start(running)
+        except _FAULTS as error:
+            running.notices.append(str(error))
 
     @property
     def active(self) -> bool:
@@ -386,12 +406,14 @@ class ExtensionHost:
             context_tokens=request.context_tokens,
         )
         edits: list[Mapping[str, Any]] = []
+        hold_compaction = False
         for handler in api.handlers.get("context", ()):
             answer = await self._ask(running, handler, event, EditMessages)
             if answer is not None:
                 edits.extend(answer.edits)
+                hold_compaction = hold_compaction or answer.hold_compaction
         notices, running.notices[:] = list(running.notices), []
-        return {"edits": edits, "notices": notices}
+        return {"edits": edits, "notices": notices, "hold_compaction": hold_compaction}
 
     async def end_session(self, root_session_id: str) -> None:
         """End a session and the subagents that ran under it."""
@@ -509,6 +531,10 @@ class ExtensionHost:
             RustTextContentBlock,
         )
 
+        # Every extension, also one that listens to nothing else: it may have work of
+        # an earlier process to go on with.
+        for api in list(self._extensions.values()):
+            await self._begin(hook.session_id, api)
         content = list(hook_input.user_content)
         # A Turn that starts on context has no message of the user's.
         if hook_input.input_kind == "user":
@@ -810,11 +836,11 @@ def _installed(
     home: Path, earlier: Mapping[str, ExtensionAPI]
 ) -> tuple[list[ExtensionAPI], ExtensionsConfig, list[ConfigIssue]]:
     settings, problems = _settings(home / "config.toml")
+    disabled = settings.disabled
+    if os.environ.get(_SUBAGENT_DEPTH_VARIABLE, "0") != "0":
+        disabled = [*disabled, *settings.disabled_in_subagents]
     loaded, more = load_extensions(
-        home / "extensions",
-        home / "extension-data",
-        disabled=settings.disabled,
-        earlier=earlier,
+        home / "extensions", home / "extension-data", disabled=disabled, earlier=earlier
     )
     return loaded, settings, [*problems, *more]
 

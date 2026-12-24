@@ -70,6 +70,11 @@ pub(crate) struct HarnessState {
     /// agent reply. A refusal as too long while it is set ends the turn
     /// instead of compacting again.
     pub rebuilt_since_reply: bool,
+    /// Whether the Runtime asked to be left alone by automatic compaction, with
+    /// its last completion. Read only when requests are projected. True at first:
+    /// a restored Session does not know yet, and compacting on a guess would throw
+    /// away what the projection works with.
+    pub compaction_held: bool,
     /// Tokens of the replies committed to the context and of successful
     /// compactions. `None` until a committed call reports usage.
     pub committed_token_usage: Option<CommittedTokenUsage>,

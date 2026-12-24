@@ -47,13 +47,14 @@ type EventName = Literal[
     "session_end",
 ]
 type TurnOutcome = Literal["completed", "interrupted", "failed"]
+type FolderTrust = Literal["trusted", "untrusted", "undecided"]
 
 
 @dataclass(frozen=True, slots=True)
 class SessionStartEvent:
-    """The extension is about to see its first event of this session.
+    """The first turn of this session begins, or something else that comes first.
 
-    Also after a restart of Vibe. ``session.entries`` is still empty then: which
+    Also after a restart of Vibe, and right after a ``/reload``. ``session.entries`` is still empty then: which
     entries belong to the conversation is known from the first ``context`` event.
     """
 
@@ -159,6 +160,11 @@ class EditMessages:
     """
 
     edits: Sequence[JsonObject]
+    # "This extension keeps the context small." Vibe then does not summarize the
+    # history by itself at its threshold, which would take away the messages the
+    # extension works with. It still does when the provider refuses a request as
+    # too long, and on /compact. Say it with every answer it is true for.
+    hold_compaction: bool = False
 
 
 class ToolError(Exception):
@@ -192,6 +198,9 @@ class SessionControl(Protocol):
     def interactive(self) -> bool: ...
     @property
     def approval_policy(self) -> str: ...
+    @property
+    def model(self) -> str: ...
+    def folder_trust(self, folder: Path) -> FolderTrust: ...
     def send(self, text: str, *, wake: bool) -> None: ...
     def interrupt(self) -> None: ...
 
@@ -222,6 +231,20 @@ class SessionContext:
     def approval_policy(self) -> str:
         """The name of the policy that is in force now, such as ``accept-edits``."""
         return self.control.approval_policy
+
+    @property
+    def model(self) -> str:
+        """The alias of the model the session is set to now."""
+        return self.control.model
+
+    def folder_trust(self, folder: Path) -> FolderTrust:
+        """Whether the user lets ``folder`` configure Vibe.
+
+        ``"undecided"`` when it holds something to trust, such as an ``AGENTS.md``,
+        and Vibe would ask about it at its start there. ``"untrusted"`` when the user
+        said no, and when there is nothing to ask about.
+        """
+        return self.control.folder_trust(folder)
 
     def send(self, text: str, *, wake: bool = True) -> None:
         """Give the model a message that the user did not type.
@@ -363,6 +386,7 @@ __all__ = [
     "Entry",
     "EntryLog",
     "ExtensionAPI",
+    "FolderTrust",
     "InputEvent",
     "Message",
     "ReplaceArguments",

@@ -1277,6 +1277,7 @@ fn stop_completion(action_id: String, text: &str) -> HarnessCommand {
             finish_reason: CompletionFinishReason::Stop,
             usage: crate::core::testing::test_usage(),
         },
+        holds_compaction: false,
     }
 }
 

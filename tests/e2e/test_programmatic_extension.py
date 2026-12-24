@@ -87,6 +87,19 @@ def _model(
     return assistant_text_chunks("All done.")
 
 
+def _long_context_model(
+    request_index: int, payload: ChatCompletionsRequestPayload
+) -> list[dict[str, object]]:
+    if request_index:
+        return assistant_text_chunks("All done.")
+    chunks = single_tool_call_chunks(
+        call_id="call", tool_name="read_file", arguments={"path": "notes.txt"}
+    )
+    # Past any threshold, so that Vibe wants to compact before the next request.
+    chunks[-1]["usage"] = {"prompt_tokens": 5_000_000, "completion_tokens": 4}
+    return chunks
+
+
 def _texts(payload: ChatCompletionsRequestPayload, role: str) -> list[str]:
     return [
         str(message.get("content", ""))
@@ -139,3 +152,36 @@ def test_an_extension_takes_part_in_a_run_and_keeps_its_state(
         "turn ended: All done.",
         "closed",
     ]
+
+
+@pytest.mark.parametrize("hold", [True, False])
+@pytest.mark.parametrize("streaming_mock_server", [_long_context_model], indirect=True)
+def test_an_extension_that_manages_the_context_holds_off_compaction(
+    streaming_mock_server: StreamingMockServer, e2e_workdir: Path, hold: bool
+) -> None:
+    vibe_home = Path(os.environ["VIBE_HOME"])
+    write_e2e_config(vibe_home, streaming_mock_server.api_base)
+    folder = vibe_home / "extensions"
+    folder.mkdir()
+    (folder / "demo.py").write_text(
+        "from vibe.extensions import EditMessages\n"
+        "def extension(vibe):\n"
+        "    @vibe.on('context')\n"
+        "    def context(event, session):\n"
+        "        with open(session.cwd / 'purposes.txt', 'a') as file:\n"
+        "            file.write(event.purpose + '\\n')\n"
+        f"        return EditMessages([], hold_compaction={hold})\n"
+    )
+    (e2e_workdir / "notes.txt").write_text("a note\n")
+
+    done = run_vibe_headless(e2e_workdir, ["-p", "read the note", "--auto-approve"])
+
+    purposes = (e2e_workdir / "purposes.txt").read_text().splitlines()
+    if hold:
+        assert done.returncode == 0, done.stderr
+        assert purposes == ["agent", "agent"]
+    else:
+        # Vibe wanted to compact. That it cannot, with a size this far off, does not
+        # matter here.
+        assert purposes == ["agent"]
+        assert "compaction summary" in done.stderr

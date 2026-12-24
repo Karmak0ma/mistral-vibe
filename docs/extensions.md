@@ -23,7 +23,11 @@ A project's configuration cannot do this.
 ```toml
 [extensions]
 disabled = ["name"]
+disabled_in_subagents = ["other"]
 ```
+
+`disabled_in_subagents` counts only in a Vibe that runs as a subagent of another one:
+the extension that starts it sets `VIBE_SUBAGENT_DEPTH` to a number above 0.
 
 If an extension breaks the start of Vibe, start it with `VIBE_NO_EXTENSIONS=1`.
 
@@ -78,7 +82,7 @@ Register a handler with `@vibe.on("<event>")`. It gets the event and the session
 
 | Event | When | Can answer |
 | --- | --- | --- |
-| `session_start` | Before the first event of a session in this process | |
+| `session_start` | Before the first turn or other event of a session in this process, and right after a `/reload` | |
 | `input` | The user sent a message | `ReplaceText`, `Block` |
 | `context` | Before each model call, compaction included | `EditMessages` |
 | `tool_call` | Before a tool runs | `ReplaceArguments`, `Block` |
@@ -129,6 +133,8 @@ return at once. In one of Vibe's own subagents `send` and `interrupt` raise
 | `interrupt()` | Stops the turn that runs, if any |
 | `interactive` | False in `vibe -p`, where nobody answers and the process ends with the turn |
 | `approval_policy` | The name of the policy in force now, such as `accept-edits` |
+| `model` | The alias of the model the session is set to now |
+| `folder_trust(folder)` | `trusted`; `undecided`, when Vibe would ask about the folder at its start there; or `untrusted`, when the user said no or there is nothing to ask about |
 
 A message joins the turn that runs, also one that is about to end: the model then goes
 on. When no turn runs it starts one. With `wake=False`, and always in `vibe -p`, it goes
@@ -187,6 +193,12 @@ the first difference from the last request.
 conversation. After it, the history is the summary, and all indexes change. With a
 `context` handler loaded, Vibe decides to compact by the size the provider reports
 and not by the size of the history.
+
+`EditMessages(edits, hold_compaction=True)` says that the extension keeps the context
+small. Vibe then does not compact at its threshold, until a request goes out without
+it: also when the handler fails or the extension is gone. Vibe still compacts on
+`/compact`, when the model asks for it, and when the provider refuses a request as too
+long.
 
 ## State
 

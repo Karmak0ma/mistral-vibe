@@ -68,7 +68,7 @@ class ContextProjectionRequest:
     messages: Sequence[JsonValue] = ()
 
 
-# Answers ``{"edits": [...], "notices": [...]}``.
+# Answers ``{"edits": [...], "notices": [...], "hold_compaction": bool}``.
 type ContextProjection = Callable[
     [ContextProjectionRequest], Awaitable[Mapping[str, object]]
 ]
@@ -139,6 +139,9 @@ class _Answer(BaseModel):
     ]
     # Shown to the user, not to the model.
     notices: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
+    # The projection keeps the context small itself. Core then does not compact at
+    # its threshold, only when the provider refuses a request as too long.
+    hold_compaction: bool = False
 
 
 def describe_messages(messages: Sequence[RustMessage]) -> list[JsonValue]:
@@ -361,6 +364,15 @@ class ContextProjectionNotice:
     status: Literal["ok", "warning"]
 
 
+@dataclass(frozen=True, slots=True)
+class ProjectedRequest:
+    messages: list[RustMessage]
+    # What to tell the user.
+    notices: list[ContextProjectionNotice]
+    # Whether a projection asked for no automatic compaction.
+    holds_compaction: bool
+
+
 class ContextProjector:
     """Runs a Session's projections on each of its requests."""
 
@@ -371,8 +383,8 @@ class ContextProjector:
 
     async def project(
         self, request: ContextProjectionRequest, messages: list[RustMessage]
-    ) -> tuple[list[RustMessage], list[ContextProjectionNotice]]:
-        """The messages to send, and what to tell the user.
+    ) -> ProjectedRequest:
+        """Run every projection, each on what the one before it left.
 
         A failure is told once a Turn: the rest of the Turn's model calls would
         only repeat it.
@@ -381,6 +393,7 @@ class ContextProjector:
             self._turn_id = request.turn_id
             self._failures.clear()
         told: list[ContextProjectionNotice] = []
+        holds = False
         for name, projection in self._projections(request.session_id):
             failures = self._failures.get(name, 0)
             if failures >= _MAX_FAILURES_PER_TURN:
@@ -412,7 +425,9 @@ class ContextProjector:
                     for notice in answer.notices
                 )
                 self._failures.pop(name, None)
-        return messages, told
+                # Only of one that worked: a failing one keeps nothing small.
+                holds = holds or answer.hold_compaction
+        return ProjectedRequest(messages, told, holds)
 
 
 __all__ = [

@@ -688,6 +688,7 @@ mod tests {
             HarnessCommand::CompletionSucceeded {
                 action_id: action_id.clone(),
                 result: text_result("draft"),
+                holds_compaction: false,
             },
         )
         .unwrap()
@@ -732,6 +733,7 @@ mod tests {
             HarnessCommand::CompletionSucceeded {
                 action_id: action_id.clone(),
                 result: text_result("draft"),
+                holds_compaction: false,
             },
         )
         .unwrap()
@@ -798,6 +800,7 @@ mod tests {
             HarnessCommand::CompletionSucceeded {
                 action_id,
                 result: text_result("too late"),
+                holds_compaction: false,
             },
         )
         .unwrap_err();

@@ -256,6 +256,11 @@ pub(crate) enum HarnessCommand {
     CompletionSucceeded {
         action_id: String,
         result: CompletionResult,
+        /// The Runtime kept this request small itself and will go on doing so:
+        /// the automatic compaction stays out of its way. Counts only for a
+        /// Session whose requests are projected, until its next completion.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        holds_compaction: bool,
     },
     CompletionFailed {
         action_id: String,

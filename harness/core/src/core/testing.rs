@@ -504,6 +504,7 @@ pub(crate) fn advance_llm(state: HarnessState, message: Message) -> Step {
                 finish_reason,
                 usage: test_usage(),
             },
+            holds_compaction: false,
         },
     )
     .unwrap()
@@ -528,6 +529,7 @@ pub(crate) fn advance_llm_retry(
                 finish_reason: CompletionFinishReason::Stop,
                 usage: test_usage(),
             },
+            holds_compaction: false,
         },
     )?
     .state;
@@ -639,6 +641,7 @@ pub(crate) fn reply_with_input_tokens(state: HarnessState, input_tokens: u64) ->
                 finish_reason: CompletionFinishReason::Stop,
                 usage,
             },
+            holds_compaction: false,
         },
     )
     .unwrap()

@@ -78,7 +78,8 @@ the agent messages or interrupt it. It runs inside Vibe with all its rights, so 
 a project's. `/reload` loads changed ones; one that does not load is reported as a
 config issue. `disabled = ["name"]` under `[extensions]` in the user's `config.toml`
 leaves one out, `max_messages = 100` there limits what extensions send the agent
-between two messages of the user, and `VIBE_NO_EXTENSIONS=1` leaves all out. `docs/extensions.md` in the
+between two messages of the user, `disabled_in_subagents` leaves some out of a Vibe
+that an extension runs as a subagent, and `VIBE_NO_EXTENSIONS=1` leaves all out. `docs/extensions.md` in the
 Vibe repository has the contract.
 
 The former custom Python tools are no longer supported: Vibe does not load the `.py` files
