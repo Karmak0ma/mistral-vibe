@@ -459,6 +459,16 @@ class ProviderConfig(BaseModel):
         return self.backend != Backend.MISTRAL and self.api_style == "openai-chatgpt"
 
     @property
+    def uses_copilot(self) -> bool:
+        """Whether the user's GitHub Copilot sign-in (``/login``) is the credential."""
+        return self.backend != Backend.MISTRAL and self.api_style.startswith("copilot-")
+
+    @property
+    def uses_sign_in(self) -> bool:
+        """Whether the credential is a token that a sign-in with ``/login`` gave."""
+        return self.uses_chatgpt or self.uses_copilot
+
+    @property
     def uses_credential_command(self) -> bool:
         """Whether this provider's credential comes from ``credential_command``.
 

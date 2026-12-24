@@ -1071,5 +1071,561 @@
     80
    ]
   }
+ ],
+ "copilot": [
+  {
+   "id": "claude-fable-5.1",
+   "name": "Claude Fable 5.1",
+   "api": "messages",
+   "context": 1000000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    10,
+    0.25,
+    50
+   ]
+  },
+  {
+   "id": "claude-fable-5.2",
+   "name": "Claude Fable 5.2",
+   "api": "messages",
+   "context": 1000000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    8,
+    0.2,
+    40
+   ]
+  },
+  {
+   "id": "claude-haiku-4.5",
+   "name": "Claude Haiku 4.5 (latest)",
+   "api": "messages",
+   "context": 200000,
+   "output": 64000,
+   "images": true,
+   "levels": [
+    "off",
+    "low",
+    "medium",
+    "high"
+   ],
+   "price": [
+    1,
+    0.1,
+    5
+   ]
+  },
+  {
+   "id": "claude-haiku-5.5",
+   "name": "Claude Haiku 5.5",
+   "api": "messages",
+   "context": 1000000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "off",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    0.1,
+    0.01,
+    0.5
+   ]
+  },
+  {
+   "id": "claude-opus-4.8",
+   "name": "Claude Opus 4.8",
+   "api": "messages",
+   "context": 1000000,
+   "output": 64000,
+   "images": true,
+   "levels": [
+    "off",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    5,
+    0.5,
+    25
+   ]
+  },
+  {
+   "id": "claude-opus-5.5",
+   "name": "Claude Opus 5.5",
+   "api": "messages",
+   "context": 1000000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    4,
+    0.2,
+    20
+   ]
+  },
+  {
+   "id": "claude-sonnet-4.6",
+   "name": "Claude Sonnet 4.6",
+   "api": "messages",
+   "context": 1000000,
+   "output": 32000,
+   "images": true,
+   "levels": [
+    "off",
+    "low",
+    "medium",
+    "high",
+    "max"
+   ],
+   "price": [
+    3,
+    0.3,
+    15
+   ]
+  },
+  {
+   "id": "claude-sonnet-5",
+   "name": "Claude Sonnet 5",
+   "api": "messages",
+   "context": 1000000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "off",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    2,
+    0.2,
+    10
+   ]
+  },
+  {
+   "id": "claude-sonnet-5.5",
+   "name": "Claude Sonnet 5.5",
+   "api": "messages",
+   "context": 1000000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    2,
+    0.1,
+    10
+   ]
+  },
+  {
+   "id": "gemini-4-carbon",
+   "name": "Gemini 4 Carbon",
+   "api": "chat",
+   "context": 1048576,
+   "output": 65536,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "price": [
+    4,
+    0.2,
+    20
+   ]
+  },
+  {
+   "id": "gemini-4-hydrogen",
+   "name": "Gemini 4 Hydrogen",
+   "api": "chat",
+   "context": 1048576,
+   "output": 65536,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ],
+   "price": [
+    1.5,
+    0.075,
+    7.5
+   ]
+  },
+  {
+   "id": "gemini-4-neon",
+   "name": "Gemini 4 Neon",
+   "api": "chat",
+   "context": 1048576,
+   "output": 65536,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ],
+   "price": [
+    3,
+    0.15,
+    15
+   ]
+  },
+  {
+   "id": "gpt-5.3-codex",
+   "name": "GPT-5.3 Codex",
+   "api": "responses",
+   "context": 1000000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ],
+   "price": [
+    1.75,
+    0.175,
+    14
+   ]
+  },
+  {
+   "id": "gpt-5.4-nano",
+   "name": "GPT-5.4 nano",
+   "api": "responses",
+   "context": 400000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ],
+   "price": [
+    0.2,
+    0.02,
+    1.25
+   ]
+  },
+  {
+   "id": "gpt-5.6-luna",
+   "name": "GPT-5.6 Luna",
+   "api": "responses",
+   "context": 1050000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    0.2,
+    0.02,
+    1.2
+   ]
+  },
+  {
+   "id": "gpt-5.6-sol",
+   "name": "GPT-5.6 Sol",
+   "api": "responses",
+   "context": 1050000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    4,
+    0.4,
+    20
+   ]
+  },
+  {
+   "id": "gpt-6-astra",
+   "name": "GPT-6 Astra",
+   "api": "responses",
+   "context": 1000000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    10,
+    1,
+    50
+   ]
+  },
+  {
+   "id": "gpt-6-luna",
+   "name": "GPT-6 Luna",
+   "api": "responses",
+   "context": 1000000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "off",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    0.1,
+    0.01,
+    0.5
+   ]
+  },
+  {
+   "id": "gpt-6-sol",
+   "name": "GPT-6 Sol",
+   "api": "responses",
+   "context": 1000000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "off",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    2,
+    0.2,
+    10
+   ]
+  },
+  {
+   "id": "gpt-6.1-sol",
+   "name": "GPT-6.1 Sol",
+   "api": "responses",
+   "context": 1050000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    2,
+    0.1,
+    10
+   ]
+  },
+  {
+   "id": "gpt-6.1-terra",
+   "name": "GPT-6.1 Terra",
+   "api": "responses",
+   "context": 1050000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "off",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    1,
+    0.05,
+    5
+   ]
+  },
+  {
+   "id": "gpt-6.2-astra",
+   "name": "GPT-6.2 Astra",
+   "api": "responses",
+   "context": 1050000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    8,
+    0.4,
+    40
+   ]
+  },
+  {
+   "id": "gpt-6.2-sol",
+   "name": "GPT-6.2 Sol",
+   "api": "responses",
+   "context": 1050000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    2,
+    0.1,
+    10
+   ]
+  },
+  {
+   "id": "grok-4.5",
+   "name": "Grok 4.5",
+   "api": "responses",
+   "context": 500000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "price": [
+    2,
+    0.5,
+    6
+   ]
+  },
+  {
+   "id": "grok-4.7",
+   "name": "Grok 4.7",
+   "api": "responses",
+   "context": 500000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh"
+   ],
+   "price": [
+    2,
+    0.5,
+    6
+   ]
+  },
+  {
+   "id": "mai-code-1.1-flash",
+   "name": "MAI-Code-1.1-Flash",
+   "api": "responses",
+   "context": 256000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "price": [
+    0.2,
+    0.02,
+    1.2
+   ]
+  },
+  {
+   "id": "mai-code-2",
+   "name": "MAI Code 2",
+   "api": "responses",
+   "context": 1050000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    0.5,
+    0.025,
+    2.5
+   ]
+  },
+  {
+   "id": "mai-code-2-flash",
+   "name": "MAI Code 2 Flash",
+   "api": "responses",
+   "context": 1050000,
+   "output": 128000,
+   "images": true,
+   "levels": [
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+   ],
+   "price": [
+    0.05,
+    0.005,
+    0.25
+   ]
+  }
  ]
 }

@@ -19,6 +19,7 @@ from vibe.core.accounts import (
     ANTHROPIC,
     CHATGPT,
     CLAUDE_CODE,
+    COPILOT,
     KEY_VARIABLES,
     OPENAI,
     known_models,
@@ -35,6 +36,7 @@ _LABELS = {
     _MISTRAL: "Mistral",
     CLAUDE_CODE: "Claude subscription (through Claude Code)",
     CHATGPT: "ChatGPT subscription",
+    COPILOT: "GitHub Copilot subscription",
     ANTHROPIC: "Anthropic API key",
     OPENAI: "OpenAI API key",
 }
@@ -46,11 +48,17 @@ _SIGN_IN_DETAIL = (
     "address:\n\n{url}\n\nIf the browser then cannot reach Vibe, paste the address it "
     "ended on here."
 )
+_CODE_DETAIL = (
+    "Type this code on the page that opens in your browser:\n\n{code}\n\nIf it does "
+    "not open, open this address:\n\n{url}\n\nThis closes when you are signed in."
+)
 
 
 def account_commands() -> ExtensionAPI:
     api = ExtensionAPI(name=NAME, data_dir=Path())
-    hint = "[" + "|".join([_MISTRAL, "claude", CHATGPT, ANTHROPIC, OPENAI]) + "]"
+    hint = (
+        "[" + "|".join([_MISTRAL, "claude", CHATGPT, COPILOT, ANTHROPIC, OPENAI]) + "]"
+    )
     for name, description, run in (
         ("login", "Sign in to a model provider", _login),
         ("logout", "Sign out of a model provider", _logout),
@@ -70,6 +78,8 @@ async def _login(args: str, session: SessionContext) -> CommandResult:
         return await _login_claude_code()
     if provider == CHATGPT:
         return await _login_chatgpt(session)
+    if provider == COPILOT:
+        return await _login_copilot(rest, session)
     return await _login_key(provider, rest.strip(), session)
 
 
@@ -110,7 +120,7 @@ async def _chosen(
 
 
 def _names() -> str:
-    return ", ".join([_MISTRAL, "claude", CHATGPT, ANTHROPIC, OPENAI])
+    return ", ".join([_MISTRAL, "claude", CHATGPT, COPILOT, ANTHROPIC, OPENAI])
 
 
 async def _login_claude_code() -> CommandResult:
@@ -170,6 +180,36 @@ async def _login_chatgpt(session: SessionContext) -> CommandResult:
 
 async def _answer(session: SessionContext, detail: str) -> str | None:
     return await session.ui.input("Sign in with ChatGPT", detail=detail)
+
+
+async def _login_copilot(address: str, session: SessionContext) -> CommandResult:
+    from vibe.core.accounts.copilot import CopilotError, SignIn
+
+    try:
+        attempt = await asyncio.to_thread(SignIn.begin, address)
+        _open_browser(attempt.page)
+        detail = _CODE_DETAIL.format(url=attempt.page, code=attempt.user_code)
+        cancelled = asyncio.ensure_future(_shown(session, detail))
+        try:
+            while True:
+                await asyncio.wait({cancelled}, timeout=attempt.interval)
+                if cancelled.done():
+                    return CommandResult()
+                token = await asyncio.to_thread(attempt.poll)
+                if token is not None:
+                    break
+        finally:
+            cancelled.cancel()
+        models = await asyncio.to_thread(attempt.finish, token)
+    except CopilotError as error:
+        return CommandResult(text=str(error))
+    except httpx2.HTTPError as error:
+        return CommandResult(text=f"GitHub could not be reached: {error}")
+    return _signed_in("your GitHub Copilot plan", COPILOT, models)
+
+
+async def _shown(session: SessionContext, detail: str) -> None:
+    await session.ui.select("Sign in with GitHub", ["Cancel"], detail=detail)
 
 
 async def _login_key(

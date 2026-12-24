@@ -14,6 +14,7 @@ from vibe.core.accounts import (
     CHATGPT,
     account_configuration,
     chatgpt,
+    copilot,
     read_accounts,
     save_account,
 )
@@ -138,3 +139,109 @@ def test_an_account_never_becomes_the_model_by_itself() -> None:
     })
 
     assert config.get_active_model().alias == "mine"
+
+
+class _GitHub:
+    """GitHub and Copilot, as far as a sign-in needs them."""
+
+    def __init__(self) -> None:
+        self.answers = [{"error": "authorization_pending"}, {"access_token": "gho"}]
+        self.tokens = 0
+        self.switched_on: list[str] = []
+        self.token_status = 200
+        self.models = [
+            _copilot_model("claude-opus-5.5", policy="unconfigured"),
+            _copilot_model("gpt-6.2-sol"),
+            _copilot_model("gemini-4-neon", policy="disabled"),
+            _copilot_model("grok-4.7", picker=False),
+            _copilot_model("not-known-to-vibe"),
+        ]
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        assert request.headers["user-agent"].startswith("GitHubCopilotChat/")
+        if path == "/login/device/code":
+            return httpx2.Response(
+                200,
+                json={
+                    "device_code": "device",
+                    "user_code": "ABCD-1234",
+                    "verification_uri": "https://github.com/login/device",
+                    "interval": 5,
+                    "expires_in": 900,
+                },
+            )
+        if path == "/login/oauth/access_token":
+            return httpx2.Response(200, json=self.answers.pop(0))
+        if path == "/copilot_internal/v2/token":
+            assert request.headers["authorization"] == "Bearer gho"
+            self.tokens += 1
+            token = f"tid={self.tokens};proxy-ep=proxy.business.githubcopilot.com;"
+            ends = time.time() + 1500
+            return httpx2.Response(
+                self.token_status, json={"token": token, "expires_at": ends}
+            )
+        assert request.url.host == "api.business.githubcopilot.com"
+        assert request.headers["authorization"].startswith("Bearer tid=")
+        if path == "/models":
+            return httpx2.Response(200, json={"data": self.models})
+        self.switched_on.append(path)
+        return httpx2.Response(200)
+
+
+def _copilot_model(name: str, *, picker: bool = True, policy: str = "enabled") -> dict:
+    return {"id": name, "model_picker_enabled": picker, "policy": {"state": policy}}
+
+
+@pytest.fixture
+def github(monkeypatch: pytest.MonkeyPatch) -> _GitHub:
+    server = _GitHub()
+    client = httpx2.Client(transport=httpx2.MockTransport(server))
+    monkeypatch.setattr(copilot.httpx2, "Client", lambda **_: nullcontext(client))
+    return server
+
+
+def test_a_copilot_sign_in_offers_the_models_of_the_plan(github: _GitHub) -> None:
+    attempt = copilot.SignIn.begin()
+    assert attempt.user_code == "ABCD-1234"
+    assert attempt.poll() is None
+    token = attempt.poll()
+    assert token == "gho"
+
+    assert attempt.finish(token) == 2
+
+    assert github.switched_on == ["/models/claude-opus-5.5/policy"]
+    models = account_configuration({})["models"]
+    assert {alias: model["provider"] for alias, model in models.items()} == {
+        "copilot/claude-opus-5.5": "copilot-messages",
+        "copilot/gpt-6.2-sol": "copilot-responses",
+    }
+
+
+def test_a_copilot_token_is_renewed_until_github_refuses(github: _GitHub) -> None:
+    copilot.SignIn.begin().finish("gho")
+    first = copilot.access_token()
+    assert (copilot.access_token(), github.tokens) == (first, 1)
+
+    second = copilot.access_token(refused=first)
+    assert second != first
+
+    github.token_status = 403
+    with pytest.raises(copilot.CopilotError, match="no Copilot access"):
+        copilot.access_token(refused=second)
+
+
+def test_a_personal_plan_without_picker_marks_has_the_models_that_are_on(
+    github: _GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for model in github.models:
+        model["model_picker_enabled"] = False
+    attempt = copilot.SignIn.begin()
+
+    with pytest.raises(copilot.CopilotError, match="no models"):
+        attempt.finish("gho")
+
+    monkeypatch.setattr(
+        copilot, "_INDIVIDUAL_BASE", "https://api.business.githubcopilot.com"
+    )
+    assert attempt.finish("gho") == 3

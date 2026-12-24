@@ -128,6 +128,9 @@ logger = logging.getLogger(__name__)
 # signatures) are round-tripped through a RustReasoningPart's meta, so a resumed
 # assistant turn can send them back for KV-cache reuse.
 _REASONING_PAYLOADS_META_KEY = "vibe_reasoning_payloads"
+# The provider and model they came from. Only they can read them: another one refuses
+# the whole request, so the user could not change the model in a conversation.
+_REASONING_SOURCE_META_KEY = "vibe_reasoning_source"
 # A tool call's provider `extra_content` rides in its part's meta the same way,
 # with the provider that sent it: only that provider is sent it back, as others
 # may reject unknown message fields.
@@ -205,7 +208,34 @@ def _openai_chatgpt_adapter() -> APIAdapter:
     return OpenAIChatGPTAdapter()
 
 
+def _copilot_messages_adapter() -> APIAdapter:
+    from mistralai_vibe_local_harness.vibe.adapters.generic._copilot import (
+        CopilotMessagesAdapter,
+    )
+
+    return CopilotMessagesAdapter()
+
+
+def _copilot_responses_adapter() -> APIAdapter:
+    from mistralai_vibe_local_harness.vibe.adapters.generic._copilot import (
+        CopilotResponsesAdapter,
+    )
+
+    return CopilotResponsesAdapter()
+
+
+def _copilot_chat_adapter() -> APIAdapter:
+    from mistralai_vibe_local_harness.vibe.adapters.generic._copilot import (
+        CopilotChatAdapter,
+    )
+
+    return CopilotChatAdapter()
+
+
 _ADAPTERS: dict[str, Callable[[], APIAdapter]] = {
+    "copilot-messages": _copilot_messages_adapter,
+    "copilot-responses": _copilot_responses_adapter,
+    "copilot-chat": _copilot_chat_adapter,
     "openai-chatgpt": _openai_chatgpt_adapter,
     "claude-code": _claude_code_adapter,
     "openai": OpenAIAdapter,
@@ -293,7 +323,8 @@ async def execute_generic_completion(
         return adapter.prepare_request(
             model_name=route.model,
             messages=[
-                _to_llm_message(message, provider.name) for message in sent_messages
+                _to_llm_message(message, provider.name, route.model)
+                for message in sent_messages
             ],
             temperature=route.temperature,
             top_p=route.top_p,
@@ -422,7 +453,9 @@ class _StreamingHttpClient(Protocol):
 
 
 def _request_client(
-    http: _StreamingHttpClient, provider: ProviderView, config: LocalRuntimeAdapterConfig
+    http: _StreamingHttpClient,
+    provider: ProviderView,
+    config: LocalRuntimeAdapterConfig,
 ) -> _StreamingHttpClient:
     if provider.api_style != "claude-code":
         return http
@@ -755,7 +788,7 @@ def _to_available_tool(tool: RustToolDefinition) -> AvailableTool:
     )
 
 
-def _to_llm_message(message: RustMessage, provider_name: str) -> LLMMessage:
+def _to_llm_message(message: RustMessage, provider_name: str, model: str) -> LLMMessage:
     if isinstance(message, RustSystemMessage):
         return LLMMessage(role=Role.system, content=_blocks_text(message.content))
     if isinstance(message, RustUserMessage):
@@ -765,7 +798,7 @@ def _to_llm_message(message: RustMessage, provider_name: str) -> LLMMessage:
             images=_blocks_images(message.content) or None,
         )
     if isinstance(message, RustAssistantMessage):
-        return _assistant_to_llm_message(message, provider_name)
+        return _assistant_to_llm_message(message, provider_name, model)
     if isinstance(message, RustToolMessage):
         return LLMMessage(
             role=Role.tool,
@@ -778,7 +811,7 @@ def _to_llm_message(message: RustMessage, provider_name: str) -> LLMMessage:
 
 
 def _assistant_to_llm_message(
-    message: RustAssistantMessage, provider_name: str
+    message: RustAssistantMessage, provider_name: str, model: str
 ) -> LLMMessage:
     text_parts: list[str] = []
     reasoning_parts: list[str] = []
@@ -796,7 +829,12 @@ def _assistant_to_llm_message(
                     reasoning_parts.append(item.text)
             if part.meta:
                 stored = part.meta.get(_REASONING_PAYLOADS_META_KEY)
-                if isinstance(stored, list):
+                source = part.meta.get(_REASONING_SOURCE_META_KEY)
+                # Sessions from before the source was kept do not have it.
+                if isinstance(stored, list) and source in {
+                    None,
+                    f"{provider_name}/{model}",
+                }:
                     reasoning_payloads.extend(cast(list[dict[str, Any]], stored))
         elif isinstance(part, RustModelToolCallPart):
             stored = (part.meta or {}).get(_TOOL_CALL_EXTRA_CONTENT_META_KEY)
@@ -879,7 +917,7 @@ def _to_completion_result(
     message = chunk.message
     parts: list[RustCompletionResultPart] = []
 
-    if reasoning := _reasoning_part(message):
+    if reasoning := _reasoning_part(message, source):
         parts.append(reasoning)
     if message.content:
         parts.append(RustTextContentBlock(text=message.content))
@@ -907,7 +945,9 @@ def _to_completion_result(
     return RustCompletionResult(parts=parts, finish_reason=finish_reason, usage=usage)
 
 
-def _reasoning_part(message: LLMMessage) -> RustReasoningPart | None:
+def _reasoning_part(
+    message: LLMMessage, source: CompletionSource
+) -> RustReasoningPart | None:
     content: list[Any] = []
     if message.reasoning_content:
         content.append(RustReasoningTextContent(text=message.reasoning_content))
@@ -922,7 +962,10 @@ def _reasoning_part(message: LLMMessage) -> RustReasoningPart | None:
     data: dict[str, Any] = {"content": content}
     if message.reasoning_payloads:
         # `_meta` is the wire alias for the model's `meta` field.
-        data["_meta"] = {_REASONING_PAYLOADS_META_KEY: message.reasoning_payloads}
+        data["_meta"] = {
+            _REASONING_PAYLOADS_META_KEY: message.reasoning_payloads,
+            _REASONING_SOURCE_META_KEY: f"{source.provider}/{source.model}",
+        }
     return RustReasoningPart.model_validate(data)
 
 

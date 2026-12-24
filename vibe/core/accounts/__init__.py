@@ -8,6 +8,7 @@ What each one is:
   keeps the login; Vibe only remembers which models it offers.
 * ``chatgpt``: a ChatGPT subscription, by OpenAI's "Sign in with ChatGPT". Vibe keeps
   its tokens.
+* ``copilot``: a GitHub Copilot subscription. Vibe keeps its tokens.
 
 ``accounts.json`` in the Vibe folder says which accounts there are. Only their models
 are offered, so nobody has to scroll past models that cannot run.
@@ -33,10 +34,15 @@ ANTHROPIC = "anthropic"
 OPENAI = "openai"
 CLAUDE_CODE = "claude-code"
 CHATGPT = "chatgpt"
+COPILOT = "copilot"
 
 KEY_VARIABLES = {ANTHROPIC: "ANTHROPIC_API_KEY", OPENAI: "OPENAI_API_KEY"}
 
 type Account = dict[str, Any]
+
+
+class AccountError(RuntimeError):
+    """What stands in the way of an account, for the user to read and act on."""
 
 
 def _file() -> Path:
@@ -146,6 +152,19 @@ def _providers(accounts: Mapping[str, Account]) -> list[dict[str, Any]]:
             "api_base": "https://api.openai.com/v1",
             "api_style": "openai-chatgpt",
         },
+        # One for each API of Copilot, since a provider has one style. The token
+        # usually names another address, which then counts.
+        *(
+            {
+                "name": f"copilot-{api}",
+                "api_base": copilot_default_base(
+                    accounts.get(COPILOT, {}).get("domain")
+                ),
+                "api_style": f"copilot-{api}",
+                "reasoning_field_name": "reasoning_text",
+            }
+            for api in ("messages", "responses", "chat")
+        ),
     ]
     for provider in providers:
         account = accounts.get(provider["name"], {})
@@ -154,7 +173,21 @@ def _providers(accounts: Mapping[str, Account]) -> list[dict[str, Any]]:
     return providers
 
 
+def copilot_default_base(domain: str | None) -> str:
+    """The address of Copilot, for a token that names none."""
+    if domain:
+        return f"https://copilot-api.{domain}"
+    return "https://api.individual.githubcopilot.com"
+
+
 def _models_of(name: str, account: Account) -> list[dict[str, Any]]:
+    if name == COPILOT:
+        offered = {model["id"] for model in account.get("models") or []}
+        return [
+            {**_model(COPILOT, facts), "provider": f"copilot-{facts['api']}"}
+            for facts in known_models()[COPILOT]
+            if facts["id"] in offered
+        ]
     if name in _LABELS:
         offered = account.get("models")
         return [
@@ -166,7 +199,7 @@ def _models_of(name: str, account: Account) -> list[dict[str, Any]]:
     return []
 
 
-_LABELS = {CLAUDE_CODE: "Claude plan", CHATGPT: "ChatGPT plan"}
+_LABELS = {CLAUDE_CODE: "Claude plan", CHATGPT: "ChatGPT plan", COPILOT: "Copilot"}
 
 
 _NEWER = {
@@ -232,11 +265,14 @@ __all__ = [
     "ANTHROPIC",
     "CHATGPT",
     "CLAUDE_CODE",
+    "COPILOT",
     "KEY_VARIABLES",
     "OPENAI",
     "Account",
+    "AccountError",
     "account_configuration",
     "accounts_locked",
+    "copilot_default_base",
     "is_account_model",
     "known_models",
     "note_key_saved",

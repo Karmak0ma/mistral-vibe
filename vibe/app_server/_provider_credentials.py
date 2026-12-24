@@ -16,7 +16,7 @@ from collections import OrderedDict
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass
 from hashlib import sha256
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from mistralai_vibe_local_harness.vibe import (
     AwsCredentials,
@@ -207,7 +207,7 @@ class ProviderCredentialService:
             and not provider.uses_vertex
             and not provider.uses_credential_command
             and not provider.uses_bedrock
-            and not provider.uses_chatgpt
+            and not provider.uses_sign_in
         ):
             return await self._keyless_snapshot(provider)
 
@@ -249,10 +249,8 @@ class ProviderCredentialService:
         """What to change after ``provider`` refused ``revision``, named after
         where that credential came from.
         """
-        if provider.uses_chatgpt:
-            from vibe.core.accounts.chatgpt import SIGN_IN_AGAIN
-
-            return SIGN_IN_AGAIN
+        if provider.uses_sign_in:
+            return _sign_in(provider).SIGN_IN_AGAIN
         if revision in self._refused_after_refresh:
             return UNAUTHORIZED_AFTER_REFRESH_MESSAGE
         if provider.uses_credential_command:
@@ -373,13 +371,15 @@ class ProviderCredentialService:
             # the next resolution produce a different revision on its own, so
             # there is nothing to record.
             await asyncio.to_thread(clear_vertex_credentials)
-        elif provider.uses_chatgpt and isinstance(current, ProviderCredentialSnapshot):
+        elif provider.uses_sign_in and isinstance(current, ProviderCredentialSnapshot):
             # A token can end before its time. A new one has another revision;
             # when none is given, the next resolution says to sign in again.
-            from vibe.core.accounts.chatgpt import ChatGPTError, access_token
+            from vibe.core.accounts import AccountError
 
-            with suppress(ChatGPTError):
-                await asyncio.to_thread(access_token, refused=current.token)
+            with suppress(AccountError):
+                await asyncio.to_thread(
+                    _sign_in(provider).access_token, refused=current.token
+                )
             async with self._lock:
                 self._rejected[provider.name] = observed_revision
         elif provider.uses_credential_command:
@@ -827,8 +827,11 @@ def _resolve_snapshot(  # noqa: PLR0911 - one return for each kind of credential
         return _snapshot(
             provider, token, {"Authorization": f"Bearer {token}"}, api_key_source=None
         )
-    if provider.uses_chatgpt:
-        return _chatgpt_snapshot(provider)
+    if provider.uses_sign_in:
+        token = _sign_in(provider).access_token()
+        return _snapshot(
+            provider, token, _headers(provider, token), api_key_source=None
+        )
     if provider.uses_credential_command:
         # The command replaces the key variable. A failed or timed-out run
         # becomes ``ProviderAuthRequired`` ``unavailable``, a command that
@@ -858,11 +861,23 @@ def _resolve_snapshot(  # noqa: PLR0911 - one return for each kind of credential
     )
 
 
-def _chatgpt_snapshot(provider: ProviderConfig) -> ProviderCredentialSnapshot:
-    from vibe.core.accounts.chatgpt import access_token
+class _SignIn(Protocol):
+    """The module of an account that ``/login`` signs in to."""
 
-    token = access_token()
-    return _snapshot(provider, token, _headers(provider, token), api_key_source=None)
+    @property
+    def SIGN_IN_AGAIN(self) -> str: ...
+
+    def access_token(self, *, refused: str | None = None) -> str: ...
+
+
+def _sign_in(provider: ProviderConfig) -> _SignIn:
+    if provider.uses_copilot:
+        from vibe.core.accounts import copilot
+
+        return copilot
+    from vibe.core.accounts import chatgpt
+
+    return chatgpt
 
 
 def _headers(provider: ProviderConfig, token: str) -> Mapping[str, str]:

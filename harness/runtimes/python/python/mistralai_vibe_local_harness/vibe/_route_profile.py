@@ -41,6 +41,9 @@ _GENERIC_WIRES: dict[str, WireFormat] = {
     "bedrock-anthropic": WireFormat.ANTHROPIC,
     "claude-code": WireFormat.ANTHROPIC,
     "openai-chatgpt": WireFormat.OPENAI_RESPONSES,
+    "copilot-messages": WireFormat.ANTHROPIC,
+    "copilot-responses": WireFormat.OPENAI_RESPONSES,
+    "copilot-chat": WireFormat.OPENAI_CHAT,
 }
 
 

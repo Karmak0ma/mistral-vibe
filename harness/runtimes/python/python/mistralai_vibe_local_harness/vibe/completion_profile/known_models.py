@@ -242,7 +242,12 @@ KNOWN_MODELS: Sequence[KnownModelRow] = (
     (("deepseek-v4-1-flash-1017",), _DEEPSEEK_V4_1_FLASH),
     (_claude("claude-haiku-5-5"), _claude_model(can_turn_off=True)),
     (
-        _claude("claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5-1"),
+        _claude(
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-fable-5-1",
+            "claude-fable-5-2",
+        ),
         _claude_model(can_turn_off=False),
     ),
     (_claude("claude-fable-5"), _claude_model(can_turn_off=False)),
@@ -350,7 +355,11 @@ _DEFAULT_MAX_IMAGES: Mapping[WireFormat, int] = {
 # follows the same history, and accepts `thinking.block_binding` to drop a stale
 # block instead of failing. Other models reject the field.
 _BINDS_THINKING_BLOCKS = _claude(
-    "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1"
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-fable-5-1",
+    "claude-fable-5-2",
 )
 
 
@@ -367,6 +376,7 @@ _REJECTS_TOP_P = _claude(
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-fable-5-1",
+    "claude-fable-5-2",
     "claude-fable-5",
     "claude-opus-5",
     "claude-sonnet-5",

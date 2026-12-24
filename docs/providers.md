@@ -1,7 +1,7 @@
 # Other model providers
 
-Vibe can use models of Anthropic and OpenAI beside those of Mistral: with a
-subscription or with an API key. Run `/login`, choose an account, and pick one of its
+Vibe can use models of Anthropic, OpenAI and GitHub Copilot beside those of Mistral:
+with a subscription or with an API key. Run `/login`, choose an account, and pick one of its
 models in `/model`. The conversation goes on when you change the model.
 
 | `/login ...` | What pays | Models are named |
@@ -9,6 +9,7 @@ models in `/model`. The conversation goes on when you change the model.
 | `mistral` | Your Mistral account | as before |
 | `claude` | Your Claude plan, through Claude Code | `claude-code/...` |
 | `chatgpt` | Your ChatGPT plan | `chatgpt/...` |
+| `copilot` | Your GitHub Copilot plan | `copilot/...` |
 | `anthropic` | An Anthropic API key | `anthropic/...` |
 | `openai` | An OpenAI API key | `openai/...` |
 
@@ -57,6 +58,25 @@ This is OpenAI's
 for open-source programs. The tokens are in `~/.vibe/accounts.json`, which only you can
 read. `/login chatgpt` again reads the list of models again.
 
+## GitHub Copilot subscription
+
+`/login copilot` shows a code and opens GitHub's page, where you type it. For GitHub
+Enterprise, add its address: `/login copilot company.ghe.com`. Copilot's Claude, GPT,
+Gemini, Grok and MAI models are then in `/model`, as far as your plan has them. The
+tokens are in `~/.vibe/accounts.json`.
+
+**Know this before you use it.** GitHub does not let a program like this one ask the
+models directly, so Vibe signs in and sends its requests as Copilot Chat in VS Code, as
+[pi](https://github.com/earendil-works/pi) does. GitHub's page therefore names that
+program and not Vibe. GitHub can stop this at any time, or act against an account that
+uses it.
+
+- Some models are off until you accept their terms, which in VS Code is a button. A
+  sign-in switches them on, for your GitHub account and not only for Vibe.
+- `/login copilot` again reads the list of models again. A model that Copilot offers but
+  Vibe does not know yet is left out.
+- What you ask counts against your Copilot plan.
+
 ## API keys
 
 - `/login anthropic` or `/login openai` asks for the key. It goes to the system keyring,
@@ -83,9 +103,3 @@ auto_compact_threshold = 400000
 The facts of the models (window, thinking levels, prices) are in
 `vibe/core/accounts/models.json`. `scripts/update-account-models.mjs` makes it from the
 list of [pi](https://github.com/earendil-works/pi).
-
-## Not supported
-
-GitHub Copilot. GitHub's official way for other programs, the Copilot SDK, runs its own
-agent and not only the model. Other programs reach the models directly by
-identifying themselves as an editor of GitHub, which Vibe does not do.

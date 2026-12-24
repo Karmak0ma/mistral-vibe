@@ -23,6 +23,7 @@ import httpx2
 from vibe.core.accounts import (
     CHATGPT,
     Account,
+    AccountError,
     accounts_locked,
     read_accounts,
     save_account,
@@ -45,7 +46,7 @@ _REFUSED_STATUSES = frozenset({400, 401, 403})
 SIGN_IN_AGAIN = "Your ChatGPT sign-in has ended. Run /login chatgpt to sign in again."
 
 
-class ChatGPTError(RuntimeError):
+class ChatGPTError(AccountError):
     """Something the user can read and act on."""
 
 

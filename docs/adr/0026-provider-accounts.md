@@ -9,12 +9,22 @@ models by hand and could not use a subscription.
 
 ## Decision
 
-- **Only ways the provider offers to other programs.** Claude plans go through the
+- **Only ways the provider offers to other programs, except for Copilot.** Claude plans go through the
   unmodified Claude Code, as Anthropic asks
   (<https://code.claude.com/docs/en/legal-and-compliance>). ChatGPT plans go through
-  "Sign in with ChatGPT". Vibe always names itself. Copying the client ID or the headers
+  "Sign in with ChatGPT". There Vibe names itself. Copying the client ID or the headers
   of a vendor's own program would be simpler and is what several programs do, but it
   can cost the user the account.
+- **Copilot is the exception, by the owner's decision** (2026-12-24). It uses the client
+  ID and headers of Copilot Chat in VS Code, exactly as pi does. The other ways: the
+  Copilot SDK is an agent of its own; OpenCode calls the models under its own name, but
+  by an agreement with GitHub; an OAuth app of our own may or may not be let in, and only
+  third parties say that it is. The owner preferred what is proven and takes the risk.
+  `_copilot.py` keeps to pi's requests. To change to a name of our own later, change the
+  client ID, `COPILOT_HEADERS`, and drop the token exchange.
+- **Sealed thinking goes back only to the model it came from.** Another model or account
+  refuses the whole request, which would end a conversation at a change of model. Each
+  reasoning part records its provider and model for this.
 - **Claude Code is a transport, not an agent.** `ClaudeCodeClient` takes the place of the
   HTTP client under the Anthropic adapter. It returns the provider's own stream, so
   parsing, retries, usage and cancelling are the same code as for a key. It is a port of
@@ -29,7 +39,7 @@ models by hand and could not use a subscription.
   from `accounts.json`. Everything that works with models needs no other source, and the
   user's own entries win.
 - **Keys stay where Vibe keeps keys**: `setup/store-credential`, the keyring and `.env`.
-  `accounts.json` holds a secret only for ChatGPT.
+  `accounts.json` holds secrets only for ChatGPT and Copilot.
 - **`/login` and `/logout` are a built-in extension** (ADR 0025) for their dialogs. Only
   the Mistral sign-in and the masked key prompt stay in the terminal client, which the
   command's `then` asks for.
@@ -40,5 +50,4 @@ models by hand and could not use a subscription.
   names Claude Code. `VIBE_TEST_CLAUDE_CODE=1` runs the tests against the installed one.
 - The model facts age. A newer model works with cautious assumptions until
   `models.json` is made again.
-- Copilot is left out: its SDK is an agent of its own, and the known ways to its models
-  without the SDK present themselves as another program.
+- GitHub can end the Copilot sign-in without notice. When it does, look at what pi did.

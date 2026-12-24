@@ -97,6 +97,8 @@ CONTEXT_OVERFLOW_MARKERS: tuple[str, ...] = (
     "model_context_exceeded",
     "prompt_too_long",
     "exceeds the maximum number of tokens allowed",
+    # GitHub Copilot: "prompt token count of X exceeds the limit of Y".
+    "prompt token count of",
 )
 
 _OVERFLOW_STATUSES = frozenset({400, 413, 422})
