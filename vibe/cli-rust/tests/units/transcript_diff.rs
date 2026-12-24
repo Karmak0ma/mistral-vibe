@@ -115,6 +115,7 @@ fn distant_changes_split_into_two_hunks() {
 fn occurrence(old: &str, new: &str, start_line: Option<u32>) -> DiffOccurrence {
     DiffOccurrence {
         start_line,
+        new_start_line: None,
         old_lines: old.into(),
         new_lines: new.into(),
     }
@@ -127,6 +128,7 @@ fn occurrences_fall_back_to_the_bare_strings() {
         old_string: Some("old".into()),
         new_string: Some("new".into()),
         occurrences: vec![],
+        previous_content: None,
     };
     let found = occurrences(&output);
     assert_eq!(found.len(), 1);
@@ -189,6 +191,20 @@ fn a_diff_row_inside_a_docstring_keeps_the_string_style() {
             .style
     };
     let doc = span_style("Doc.");
-    assert_eq!(span_style("return early"), doc);
-    assert_eq!(span_style("return None"), doc);
+    // The changed word has a tint of its own.
+    assert_eq!(span_style("if x, return"), doc);
+    assert_eq!(span_style("early").fg, doc.fg);
+    assert_eq!(span_style("None").fg, doc.fg);
+    assert_ne!(span_style("early"), doc);
+}
+
+#[test]
+fn both_sides_have_their_own_line_numbers() {
+    let mut edit = occurrence("a\nb\n", "a\nx\n", Some(10));
+    edit.new_start_line = Some(13);
+    let rows: Vec<String> = render_edit_diff(&[edit], "")
+        .iter()
+        .map(|row| row.spans.iter().map(|span| span.content.as_ref()).collect())
+        .collect();
+    assert_eq!(rows, ["  13   a", "  11 - b", "  14 + x"]);
 }

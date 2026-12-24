@@ -309,7 +309,7 @@ conversation/edit_diff_highlight ce01735708f8
 
 conversation/edit_diff_light_theme 0b29c6dc775f
 
-conversation/edit_diff_multiline 7b8845cfb04b
+conversation/edit_diff_multiline 0d683b79a42f
 
 conversation/edit_diff_null_pair c774d4977819
 
@@ -321,7 +321,7 @@ conversation/edit_diff_theme 301ef9971eb9
 
 conversation/edit_diff_wide c774d4977819
 
-conversation/edit_diff_word_wrap f77d93f46b94
+conversation/edit_diff_word_wrap e9793dbed9dc
 
 conversation/edit_write_expand fe11ad500a2e
 
@@ -475,11 +475,11 @@ conversation/tool_approval f93f6570451d
 
 conversation/tool_approval_click 6b1aadf043bf
 
-conversation/tool_approval_diff_word_wrap 7cdada02eb03
+conversation/tool_approval_diff_word_wrap 416853314a21
 
 conversation/tool_approval_drift_click a560fdb82f62
 
-conversation/tool_approval_file_edit bd38595ecbcc
+conversation/tool_approval_file_edit a15235d5420e
 
 conversation/tool_approval_grant_scope 2bcbd0d77641
 
@@ -2757,7 +2757,7 @@ text_selection/copy_light_sweep 57ee128b1bb4
 
 text_selection/cross_surface_selection 0391a495e8c2
 
-text_selection/diff_selection ee3b217ec78a
+text_selection/diff_selection aab42c513b3f
 
 text_selection/full_screen_selection 800ec767fcd7
 
@@ -2781,7 +2781,7 @@ text_selection/mcp_row_drag_selection f017ea2887ed
 
 text_selection/multiline_header_copy c774d4977819
 
-text_selection/passive_click 9715f6db7d2b
+text_selection/passive_click 3c42daad7f2c
 
 text_selection/path_row_selection 3529078eea9c
 
@@ -2927,7 +2927,7 @@ theme/theme_cancel 003f4bb4a22e
 
 theme/theme_click 049b300fa202
 
-theme/theme_diff_ansi 0a2eb0fc02bb
+theme/theme_diff_ansi 40f1147e77a3
 
 theme/theme_jk 506ca6b9c0ca
 

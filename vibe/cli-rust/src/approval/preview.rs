@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::Event;
 use crate::app::App;
+use crate::server::edit_context;
 use crate::server::{FileEditEffectOccurrence, FileEditEffectOutput};
 
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
@@ -41,7 +42,10 @@ fn build(input: &Value, cwd: Option<&str>) -> Option<FileEditEffectOutput> {
     let mut content = String::from_utf8(bytes).ok()?;
     let occurrences = match input.get("changes").and_then(Value::as_array) {
         Some(changes) => batch_occurrences(&mut content, changes)?,
-        None => single_occurrences(&content, input)?,
+        None => {
+            let found = single_occurrences(&content, input)?;
+            edit_context::with_context(&content, &found).unwrap_or(found)
+        }
     };
     if occurrence_bytes(&occurrences) > MAX_OUTPUT_BYTES {
         return None;
@@ -51,6 +55,7 @@ fn build(input: &Value, cwd: Option<&str>) -> Option<FileEditEffectOutput> {
         old_string: None,
         new_string: None,
         occurrences,
+        previous_content: None,
     })
 }
 
@@ -169,6 +174,7 @@ fn context(content: &str, position: usize, old: &str, new: &str) -> FileEditEffe
     let suffix = &content[end..line_end];
     FileEditEffectOccurrence {
         start_line: Some(start_line),
+        new_start_line: None,
         old_text: format!("{prefix}{old}{suffix}"),
         new_text: format!("{prefix}{new}{suffix}"),
     }
@@ -177,6 +183,7 @@ fn context(content: &str, position: usize, old: &str, new: &str) -> FileEditEffe
 fn bare(old: &str, new: &str) -> FileEditEffectOccurrence {
     FileEditEffectOccurrence {
         start_line: None,
+        new_start_line: None,
         old_text: old.to_owned(),
         new_text: new.to_owned(),
     }

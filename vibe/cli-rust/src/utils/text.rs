@@ -212,6 +212,11 @@ const TAB_WIDTH: usize = 8;
 /// Expand tabs to the next tab stop: a raw tab occupies no cell, so it would
 /// leave the cells it should cover unpainted and stale content showing through.
 pub fn expand_tabs(line: &str) -> String {
+    expand_tabs_to(line, TAB_WIDTH)
+}
+
+/// [`expand_tabs`] with a tab stop every `tab_width` columns.
+pub fn expand_tabs_to(line: &str, tab_width: usize) -> String {
     if !line.contains('\t') {
         return line.to_owned();
     }
@@ -220,7 +225,7 @@ pub fn expand_tabs(line: &str) -> String {
     let mut column = 0;
     for (index, run) in line.split('\t').enumerate() {
         if index > 0 {
-            let pad = TAB_WIDTH - column % TAB_WIDTH;
+            let pad = tab_width - column % tab_width;
             out.extend(std::iter::repeat_n(' ', pad));
             column += pad;
         }

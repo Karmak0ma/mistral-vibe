@@ -26,5 +26,6 @@ impl Sides {
 }
 
 fn whole(lines: &[&str], lang: &str) -> Option<highlight::Highlighted> {
-    highlight::code(&lines.join("\n").replace('\t', " "), lang)
+    let lines: Vec<String> = lines.iter().map(|line| super::expand(line)).collect();
+    highlight::code(&lines.join("\n"), lang)
 }

@@ -123,11 +123,16 @@ pub fn is_question(entry: &HistoryEntry) -> bool {
 
 /// Entries that show open until the user folds them: a question, and the user's
 /// own `!` command, whose output is what they asked to see. With previews of
-/// `preview_rows` rows, reasoning too: it is part of following the agent's work.
+/// `preview_rows` rows, reasoning and edits too: reading the thoughts is part of following the
+/// agent's work, and a diff is what the user checks.
 pub fn opens_unfolded(entry: &HistoryEntry, preview_rows: usize) -> bool {
     is_question(entry)
         || is_manual_shell(entry)
-        || (preview_rows > 0 && matches!(entry, HistoryEntry::Reasoning(_)))
+        || (preview_rows > 0 && (matches!(entry, HistoryEntry::Reasoning(_)) || is_edit(entry)))
+}
+
+fn is_edit(entry: &HistoryEntry) -> bool {
+    matches!(entry, HistoryEntry::Effect(effect) if effect.kind() == Some("file_edit"))
 }
 
 /// A user's `!` command: the standalone `shell` tool, not an agent's bash call.

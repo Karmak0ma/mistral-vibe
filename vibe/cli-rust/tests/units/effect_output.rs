@@ -269,3 +269,31 @@ fn scratchpad_output_shows_the_note_else_the_file_names() {
     let empty = json!({"path": null, "content": null, "files": []});
     assert!(format(Some("scratchpad"), Some(&empty)).is_empty());
 }
+
+#[test]
+fn a_result_of_only_text_shows_the_text_and_not_its_json() {
+    let shown = |output: serde_json::Value| -> Vec<String> {
+        vibe_rs::server::format_effect_output(Some("tool"), Some(&output))
+            .into_iter()
+            .map(|line| line.text)
+            .collect()
+    };
+    let text = serde_json::json!({"type": "text", "text": "one\ntwo"});
+    let result = serde_json::json!({"type": "success", "content": [text], "_meta": {"a": 1}});
+    assert_eq!(shown(result), ["one", "two"]);
+    let image = serde_json::json!({"type": "image", "data": "x"});
+    let mixed = serde_json::json!({"type": "success", "content": [text, image]});
+    assert!(shown(mixed).iter().any(|line| line.contains("image")));
+}
+
+#[test]
+fn a_failed_edit_says_why() {
+    let effect: vibe_rs::server::EffectEntry = serde_json::from_value(serde_json::json!({
+        "detail": {"kind": "file_edit"},
+        "state": {"status": "failed", "error": {"message": "not found"},
+            "output": {"type": "failure", "content": []}},
+    }))
+    .unwrap();
+    assert!(effect.file_edit_output().is_none());
+    assert_eq!(effect.body()[0].text, "Error: not found");
+}

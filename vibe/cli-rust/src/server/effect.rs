@@ -27,6 +27,8 @@ pub struct EffectEntry {
     pub tool_call_id: Option<String>,
     #[serde(skip)]
     derived_header: OnceLock<Option<Header>>,
+    #[serde(skip)]
+    file_edit: OnceLock<Option<FileEditEffectOutput>>,
 }
 
 impl EffectEntry {
@@ -253,12 +255,24 @@ impl EffectEntry {
             .map_or("", |display| display.status_text.as_str())
     }
 
-    /// The settled `edit` output, parsed as the server's `FileEditEffectOutput`.
-    pub fn file_edit_output(&self) -> Option<FileEditEffectOutput> {
-        if self.kind() != Some("file_edit") {
+    /// The settled `edit` output, its changes with the lines around them. Read once per entry
+    /// revision, as every frame asks.
+    pub fn file_edit_output(&self) -> Option<&FileEditEffectOutput> {
+        // A failed one has an output too, which would read as an empty diff and hide the error.
+        if self.kind() != Some("file_edit") || self.status() == Some("failed") {
             return None;
         }
-        FileEditEffectOutput::deserialize(self.output()?).ok()
+        let read = || {
+            let mut output = FileEditEffectOutput::deserialize(self.output()?).ok()?;
+            let previous = output.previous_content.take();
+            let shown = previous
+                .and_then(|text| super::edit_context::with_context(&text, &output.occurrences));
+            if let Some(shown) = shown.filter(|shown| !shown.is_empty()) {
+                output.occurrences = shown;
+            }
+            Some(output)
+        };
+        self.file_edit.get_or_init(read).as_ref()
     }
 
     /// The settled todo rows, or none when the effect is not a todo.

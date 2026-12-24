@@ -41,8 +41,9 @@ pub fn banded(spans: &[Span<'static>], band: Option<Color>, width: u16) -> Vec<S
         let content = truncate(&span.content, room);
         used += content.width();
         let style = match band {
-            Some(color) => span.style.bg(color),
-            None => span.style,
+            // A marked word keeps its own.
+            Some(color) if span.style.bg.is_none() => span.style.bg(color),
+            _ => span.style,
         };
         out.push(Span::styled(content, style));
     }

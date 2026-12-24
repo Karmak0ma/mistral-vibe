@@ -2,7 +2,10 @@
 
 mod line_numbers;
 mod sides;
+mod words;
 mod wrap;
+
+use std::ops::Range;
 
 use line_numbers::next_line_number;
 use ratatui::style::{Color, Modifier, Style};
@@ -13,12 +16,18 @@ pub use wrap::{banded, wrap_row};
 
 use super::super::theme;
 use super::difflib;
+use crate::ui::styled_text;
+use crate::utils::text::expand_tabs_to;
 
 /// The row tint over the backdrop, per theme brightness.
 const BAND_ALPHA_DARK: f32 = 0.10;
 const BAND_ALPHA_LIGHT: f32 = 0.20;
 /// Context lines kept around each change.
-const CONTEXT_LINES: usize = 2;
+pub const CONTEXT_LINES: usize = 3;
+/// Columns between tab stops: code indented by tabs must leave room for itself.
+const TAB_WIDTH: usize = 4;
+/// The tint behind the words that changed, stronger than the row's.
+const WORD_ALPHA: f32 = 0.35;
 /// Minimum line-number width and fixed sign width in the diff gutter.
 const MIN_LINENO_WIDTH: u16 = 5;
 const SIGN_WIDTH: u16 = 2;
@@ -26,6 +35,8 @@ const SIGN_WIDTH: u16 = 2;
 /// One match, expanded to whole lines, anchored at `start_line`.
 pub struct DiffOccurrence {
     pub start_line: Option<u32>,
+    /// Where it is after the edit, when that is another line.
+    pub new_start_line: Option<u32>,
     pub old_lines: String,
     pub new_lines: String,
 }
@@ -43,6 +54,7 @@ pub fn occurrences(output: &crate::server::FileEditEffectOutput) -> Vec<DiffOccu
     if output.occurrences.is_empty() {
         return vec![DiffOccurrence {
             start_line: None,
+            new_start_line: None,
             old_lines: output.old_string.clone().unwrap_or_default(),
             new_lines: output.new_string.clone().unwrap_or_default(),
         }];
@@ -52,6 +64,7 @@ pub fn occurrences(output: &crate::server::FileEditEffectOutput) -> Vec<DiffOccu
         .iter()
         .map(|item| DiffOccurrence {
             start_line: item.start_line,
+            new_start_line: item.new_start_line,
             old_lines: item.old_text.clone(),
             new_lines: item.new_text.clone(),
         })
@@ -64,7 +77,7 @@ pub fn gutter_width(occurrences: &[DiffOccurrence]) -> u16 {
     let line_number_width = occurrences
         .iter()
         .filter_map(|item| {
-            let start = item.start_line? as usize;
+            let start = item.start_line?.max(item.new_start_line.unwrap_or(0)) as usize;
             let line_count = split_lines(&item.old_lines)
                 .len()
                 .max(split_lines(&item.new_lines).len());
@@ -94,7 +107,10 @@ pub fn render_edit_diff(occurrences: &[DiffOccurrence], lang: &str) -> Vec<DiffR
         let old = split_lines(&occurrence.old_lines);
         let new = split_lines(&occurrence.new_lines);
         let sides = Sides::new(&old, &new, lang);
-        let offset = occurrence.start_line.unwrap_or(1).saturating_sub(1) as usize;
+        let offsets = occurrence.start_line.map(|old| {
+            let new = occurrence.new_start_line.unwrap_or(old);
+            [old, new].map(|line| line.saturating_sub(1) as usize)
+        });
         for (index, hunk) in difflib::unified_diff(&old, &new, CONTEXT_LINES)
             .iter()
             .enumerate()
@@ -104,12 +120,7 @@ pub fn render_edit_diff(occurrences: &[DiffOccurrence], lang: &str) -> Vec<DiffR
             if index > 0 {
                 rows.push(gap_row());
             }
-            rows.extend(render_hunk(
-                hunk,
-                occurrence.start_line.map(|_| offset),
-                gutter_width,
-                &sides,
-            ));
+            rows.extend(render_hunk(hunk, offsets, gutter_width, &sides));
         }
     }
     rows
@@ -119,17 +130,18 @@ fn split_lines(text: &str) -> Vec<&str> {
     text.trim_end_matches('\n').split('\n').collect()
 }
 
-/// Render one hunk's rows, numbering them from the hunk header plus `offset`.
+/// Render one hunk's rows, numbering them from the hunk header plus the `offsets` of the old and the new side.
 fn render_hunk(
     hunk: &difflib::Hunk,
-    offset: Option<usize>,
+    offsets: Option<[usize; 2]>,
     gutter_width: u16,
     sides: &Sides,
 ) -> Vec<DiffRow> {
     let mut old_lineno = hunk.old_start;
     let mut new_lineno = hunk.new_start;
     let mut rows = Vec::new();
-    for (prefix, code) in &hunk.rows {
+    let marks = words::changed(&hunk.rows);
+    for ((prefix, code), marks) in hunk.rows.iter().zip(marks) {
         let side_lineno = if *prefix == '-' {
             old_lineno
         } else {
@@ -139,9 +151,9 @@ fn render_hunk(
         let spans = sides.line(*prefix, side_lineno);
         rows.push(row(
             *prefix,
-            offset.map(|offset| lineno + offset),
+            offsets.map(|[old, new]| lineno + if *prefix == '-' { old } else { new }),
             gutter_width,
-            code,
+            (code, &marks),
             spans,
         ));
     }
@@ -152,7 +164,7 @@ fn row(
     prefix: char,
     lineno: Option<usize>,
     gutter_width: u16,
-    code: &str,
+    (code, marks): (&str, &[Range<usize>]),
     spans_hint: Option<Vec<Span<'static>>>,
 ) -> DiffRow {
     let band = band(prefix);
@@ -171,7 +183,7 @@ fn row(
         ));
     }
     spans.push(Span::styled(format!("{prefix} "), sign_style));
-    spans.extend(body(code, prefix, spans_hint));
+    spans.extend(mark(body(code, prefix, spans_hint), code, marks, prefix));
     DiffRow {
         border: border_style(prefix),
         band,
@@ -201,15 +213,19 @@ fn gap_row() -> DiffRow {
 }
 
 /// Added/removed rows tint the whole row width.
-/// ANSI themes leave the background untouched.
 fn band(prefix: char) -> Option<Color> {
-    if theme::is_ansi() {
-        return None;
-    }
-    let tint = match prefix {
-        '+' => theme::status_ready(),
-        '-' => theme::error(),
+    let added = match prefix {
+        '+' => true,
+        '-' => false,
         _ => return None,
+    };
+    if theme::is_ansi() {
+        return theme::fixed::diff_tint(added).map(|(row, _)| row);
+    }
+    let tint = if added {
+        theme::status_ready()
+    } else {
+        theme::error()
     };
     let alpha = if theme::is_dark() {
         BAND_ALPHA_DARK
@@ -217,6 +233,60 @@ fn band(prefix: char) -> Option<Color> {
         BAND_ALPHA_LIGHT
     };
     Some(theme::blend(theme::background(), tint, alpha))
+}
+
+/// `spans`, which show `code`, with the `marks` of its bytes on a stronger tint. Where a row has
+/// no tint a changed word is in reverse instead.
+fn mark(
+    spans: Vec<Span<'static>>,
+    code: &str,
+    marks: &[Range<usize>],
+    prefix: char,
+) -> Vec<Span<'static>> {
+    if marks.is_empty() {
+        return spans;
+    }
+    let style = |style: Style| {
+        if theme::is_ansi() {
+            return match theme::fixed::diff_tint(prefix == '+') {
+                Some((_, word)) => style.bg(word),
+                None => style.add_modifier(Modifier::REVERSED),
+            };
+        }
+        let tint = if prefix == '+' {
+            theme::status_ready()
+        } else {
+            theme::error()
+        };
+        style.bg(theme::blend(theme::background(), tint, WORD_ALPHA))
+    };
+    let column = |byte: usize| expand(&code[..byte]).width();
+    let mut rest = spans;
+    let mut shown = Vec::new();
+    let mut at = 0;
+    for range in marks {
+        let (from, to) = (column(range.start), column(range.end));
+        // A split never leaves its first part empty.
+        let (before, after) = match from - at {
+            0 => (Vec::new(), rest),
+            cells => styled_text::split_at_width(&rest, cells),
+        };
+        let (marked, after) = styled_text::split_at_width(&after, to - from);
+        shown.extend(before);
+        shown.extend(marked.into_iter().map(|span| {
+            let marked = style(span.style);
+            span.style(marked)
+        }));
+        (rest, at) = (after, to);
+    }
+    shown.extend(rest);
+    shown
+}
+
+/// A tab occupies no cell, so it would leave the row's band and the cells it covers unpainted;
+/// the same goes for the end of a CRLF line.
+fn expand(code: &str) -> String {
+    expand_tabs_to(code.trim_end_matches('\r'), TAB_WIDTH)
 }
 
 /// The expanding border tracks each row's class.
@@ -258,14 +328,13 @@ fn dim_muted(background: Color) -> Style {
 
 /// The row's code, from its side's whole-text highlight, dimmed on removed ANSI rows.
 fn body(code: &str, prefix: char, highlighted: Option<Vec<Span<'static>>>) -> Vec<Span<'static>> {
-    // A tab occupies no cell, so it would leave the row's band and the cells it
-    // covers unpainted; render it as one space.
-    let code = &code.replace('\t', " ");
-    let dim = prefix == '-' && theme::is_ansi();
+    let code = expand(code);
+    // Without a band to tell the sides apart.
+    let dim = prefix == '-' && band(prefix).is_none();
     let plain = || {
         let style = theme::text(theme::code_plain());
         vec![Span::styled(
-            code.to_owned(),
+            code.clone(),
             if dim {
                 style.add_modifier(Modifier::DIM)
             } else {

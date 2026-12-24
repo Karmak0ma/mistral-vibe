@@ -73,6 +73,31 @@ pub(crate) fn tip_style() -> Style {
     super::muted_style()
 }
 
+/// Behind an added or a removed diff row, and behind the words that changed in it, under an ANSI
+/// theme. That theme does not know the terminal's background, so nothing can be blended with it:
+/// these read on any dark or any light one. `None` when the terminal cannot show them.
+pub fn diff_tint(added: bool) -> Option<(Color, Color)> {
+    const GREEN: [(Color, Color); 2] = [
+        (Color::Rgb(0xDA, 0xFB, 0xE1), Color::Rgb(0x9B, 0xE9, 0xA8)),
+        (Color::Rgb(0x12, 0x2D, 0x1B), Color::Rgb(0x1F, 0x5A, 0x32)),
+    ];
+    const RED: [(Color, Color); 2] = [
+        (Color::Rgb(0xFF, 0xEB, 0xE9), Color::Rgb(0xFF, 0xB8, 0xB0)),
+        (Color::Rgb(0x36, 0x17, 0x1B), Color::Rgb(0x73, 0x26, 0x2D)),
+    ];
+    let tints = if added { GREEN } else { RED };
+    super::color_system::truecolor().then_some(tints[usize::from(super::is_dark())])
+}
+
+/// Behind a card in the transcript under an ANSI theme, for the reason of [`diff_tint`].
+pub fn card_background() -> Option<Color> {
+    let color = match super::is_dark() {
+        true => Color::Rgb(0x22, 0x22, 0x2C),
+        false => Color::Rgb(0xEF, 0xEF, 0xF4),
+    };
+    super::color_system::truecolor().then_some(color)
+}
+
 /// The input caret under an ANSI theme: black on the terminal's gray.
 pub fn ansi_caret() -> Style {
     Style::default().fg(Color::Black).bg(Color::Gray)

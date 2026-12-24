@@ -6,12 +6,10 @@ use crate::server::{AgentResultOutcome, CheckpointEntry, EffectEntry, HistoryEnt
 use crate::transcript::grouping;
 use crate::transcript::{split_loop_prompt, TranscriptEntry};
 use crate::ui::markdown;
-use crate::ui::transcript::{occurrences, unified_diff};
+use crate::ui::transcript::{occurrences, unified_diff, CONTEXT_LINES};
 use crate::utils::clean::clean_output;
 
 use super::index::{RawEntry, RawSegment, Source};
-
-const DIFF_CONTEXT_LINES: usize = 2;
 
 /// Extract raw searchable segments from one entry, skipping entries that paint no row.
 pub(super) fn extract_raw(entry: &TranscriptEntry<'_>, raw: bool) -> Option<RawEntry> {
@@ -95,7 +93,7 @@ fn effect_segments(effect: &EffectEntry, entry: &TranscriptEntry<'_>) -> Vec<Raw
         .collect::<Vec<_>>()
         .join(" ");
     let body = if let Some(edit) = effect.file_edit_output() {
-        file_edit_text(&edit)
+        file_edit_text(edit)
     } else {
         let lines = effect.body();
         if !lines.is_empty() {
@@ -124,7 +122,7 @@ fn file_edit_text(output: &crate::server::FileEditEffectOutput) -> String {
             .trim_end_matches('\n')
             .split('\n')
             .collect();
-        for hunk in unified_diff(&old, &new, DIFF_CONTEXT_LINES) {
+        for hunk in unified_diff(&old, &new, CONTEXT_LINES) {
             for (_, code) in hunk.rows {
                 out.push(code);
             }

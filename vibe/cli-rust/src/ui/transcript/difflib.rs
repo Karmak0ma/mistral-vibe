@@ -111,7 +111,7 @@ fn grouped_opcodes(a: &[&str], b: &[&str], n: usize) -> Vec<Vec<Opcode>> {
 }
 
 /// Python `SequenceMatcher.get_opcodes`.
-fn get_opcodes(a: &[&str], b: &[&str]) -> Vec<Opcode> {
+pub fn get_opcodes(a: &[&str], b: &[&str]) -> Vec<Opcode> {
     let (mut i, mut j) = (0, 0);
     let mut codes = Vec::new();
     for (ai, bj, size) in matching_blocks(a, b) {

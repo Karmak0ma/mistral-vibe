@@ -6,6 +6,7 @@ pub mod child;
 pub mod connect;
 pub mod connector_web;
 pub mod deadline;
+pub(crate) mod edit_context;
 pub mod effect;
 pub mod effect_output;
 pub mod frames;

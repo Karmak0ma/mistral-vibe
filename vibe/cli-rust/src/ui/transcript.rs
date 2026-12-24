@@ -17,7 +17,9 @@ mod table_cells;
 mod viewport;
 mod waiting;
 
-pub use diff::{gutter_width, language, occurrences, render_edit_diff, DiffOccurrence, DiffRow};
+pub use diff::{
+    gutter_width, language, occurrences, render_edit_diff, DiffOccurrence, DiffRow, CONTEXT_LINES,
+};
 pub use difflib::{unified_diff, Hunk};
 
 pub(crate) use document::selection_slice;

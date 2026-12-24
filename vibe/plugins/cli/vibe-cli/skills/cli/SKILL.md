@@ -322,10 +322,11 @@ only if the full tip fits in the space below the transcript. Set
 turn them off live without restarting.
 
 `transcript_preview_lines = 8` shows the agent's work without a click: every tool
-call stands on its own with at most 8 lines of its result, and reasoning is open.
+call stands on its own with at most 8 lines of its result, and reasoning and the
+whole diff of each edit are open.
 A command and a call that still runs show their last lines, other calls their
 first ones, with a row such as `… 37 more lines` for the rest. A click on a call
-shows its whole result, a click on reasoning folds it, and `Ctrl+O` switches all
+shows its whole result, a click on reasoning or a diff folds it, and `Ctrl+O` switches all
 calls between their preview and the whole result. `0`, the default, folds each
 run of calls and reasoning into one line. A change through `/config` applies at
 once and resets the folds.

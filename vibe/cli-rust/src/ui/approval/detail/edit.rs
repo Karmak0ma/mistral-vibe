@@ -61,6 +61,7 @@ fn edit_input(input: &Value) -> Option<FileEditEffectOutput> {
             .filter_map(|change| {
                 Some(FileEditEffectOccurrence {
                     start_line: None,
+                    new_start_line: None,
                     old_text: change.get("oldString")?.as_str()?.to_owned(),
                     new_text: change.get("newString")?.as_str()?.to_owned(),
                 })
@@ -71,6 +72,7 @@ fn edit_input(input: &Value) -> Option<FileEditEffectOutput> {
             old_string: None,
             new_string: None,
             occurrences,
+            previous_content: None,
         });
     }
     Some(FileEditEffectOutput {
@@ -78,6 +80,7 @@ fn edit_input(input: &Value) -> Option<FileEditEffectOutput> {
         old_string: Some(input.get("oldString")?.as_str()?.to_owned()),
         new_string: Some(input.get("newString")?.as_str()?.to_owned()),
         occurrences: Vec::new(),
+        previous_content: None,
     })
 }
 

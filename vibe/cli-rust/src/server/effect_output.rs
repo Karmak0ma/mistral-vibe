@@ -20,6 +20,9 @@ pub struct FileEditEffectOutput {
     pub new_string: Option<String>,
     #[serde(default)]
     pub occurrences: Vec<FileEditEffectOccurrence>,
+    /// The whole file before the edit, unless it is large.
+    #[serde(default)]
+    pub previous_content: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -27,6 +30,9 @@ pub struct FileEditEffectOutput {
 pub struct FileEditEffectOccurrence {
     #[serde(default)]
     pub start_line: Option<u32>,
+    /// Where it is after the edit.
+    #[serde(default)]
+    pub new_start_line: Option<u32>,
     #[serde(default)]
     pub old_text: String,
     #[serde(default)]
@@ -98,7 +104,10 @@ pub fn format_effect_output(kind: Option<&str>, output: Option<&Value>) -> Vec<B
         Some("subagent") => python_json_lines(Some(output)),
         Some("todo") => todo_rows(output).into_iter().map(|row| row.text).collect(),
         _ => {
-            let content = cleaned_text(output, "content");
+            let content = match text_blocks(output) {
+                Some(text) => lines(&clean_output(&text)),
+                None => cleaned_text(output, "content"),
+            };
             if content.is_empty() {
                 json_lines(output)
             } else {
@@ -176,6 +185,26 @@ pub fn todo_rows(output: &Value) -> Vec<TodoRow<'_>> {
         }
     }
     rows
+}
+
+/// The text of a tool result that is nothing but text, as the tools of extensions and of many MCP
+/// servers give it: without this its JSON would show, and the text as one long string in it.
+fn text_blocks(output: &Value) -> Option<String> {
+    let structured = output.get("structuredContent");
+    if structured.is_some_and(|value| !value.is_null()) {
+        return None;
+    }
+    let blocks = output.get("content")?.as_array()?;
+    let texts: Option<Vec<&str>> = blocks
+        .iter()
+        .map(|block| match block.get("type")?.as_str()? {
+            "text" => block.get("text")?.as_str(),
+            _ => None,
+        })
+        .collect();
+    texts
+        .filter(|texts| !texts.is_empty())
+        .map(|texts| texts.join("\n"))
 }
 
 /// The `_yield_text` path: sanitized before splitting into body rows.
