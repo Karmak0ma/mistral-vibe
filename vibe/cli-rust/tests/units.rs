@@ -190,6 +190,8 @@ mod effect_output;
 mod emacs_line_keys;
 #[path = "units/execution_control_flags.rs"]
 mod execution_control_flags;
+#[path = "units/extension_ui.rs"]
+mod extension_ui;
 #[path = "units/external_editor.rs"]
 mod external_editor;
 #[path = "units/feedback_echo.rs"]

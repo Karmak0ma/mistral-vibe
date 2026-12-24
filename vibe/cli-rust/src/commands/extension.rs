@@ -22,6 +22,9 @@ pub struct ExtensionCommand {
     pub description: String,
     #[serde(default)]
     pub input_hint: Option<String>,
+    /// A key that runs it from the prompt, such as `alt+s`.
+    #[serde(default)]
+    pub shortcut: Option<String>,
 }
 
 /// An `extensions/command` answer.
@@ -60,7 +63,10 @@ pub fn entries(app: &App) -> impl Iterator<Item = CompletionEntry> + '_ {
         let label = format!("/{}", command.name);
         super::parse(&label).is_none().then(|| CompletionEntry {
             label,
-            description: command.description.clone(),
+            description: match &command.shortcut {
+                Some(key) => format!("{} ({key})", command.description),
+                None => command.description.clone(),
+            },
             origin: Some(Origin::Extension),
         })
     })
@@ -75,7 +81,7 @@ pub fn argument_hint<'a>(app: &'a App, prefix: Option<char>, body: &str) -> Opti
 }
 
 /// Run the command; false while there is no session yet.
-pub(super) fn run(app: &App, client: &Arc<Client>, name: String, args: String) -> bool {
+pub fn run(app: &App, client: &Arc<Client>, name: String, args: String) -> bool {
     spawn_session(app, client, |client, session_id| async move {
         let params = serde_json::json!({"sessionId": session_id, "name": name, "args": args});
         let answer = match client.request(method::EXTENSIONS_COMMAND, params).await {

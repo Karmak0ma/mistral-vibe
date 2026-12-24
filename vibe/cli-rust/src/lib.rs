@@ -40,6 +40,7 @@ pub mod display_content;
 pub mod edit_history;
 pub mod event_handler;
 pub mod event_loop;
+pub mod extension_ui;
 pub mod external_editor;
 pub mod external_url;
 pub mod feedback;

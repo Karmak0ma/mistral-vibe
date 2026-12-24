@@ -33,6 +33,9 @@ only module that knows both the API and the Runtime. Its contract is
   up when it is used.
 - **Only handlers take turns.** Tools and commands run side by side, or a tool that
   waits would hold up the one that ends the wait.
+- **The UI is state, not messages.** The server sends all that extensions show after each
+  change, and a client shows it with parts Vibe already has. An extension draws nothing.
+  Only a client that read the state gets questions, so none waits where nobody answers.
 - **Core compacts by reported size** when a request may be smaller than the
   history (`requests_projected`), and not at all by itself while an extension says
   with each request that it manages the context (`holds_compaction`). A provider's

@@ -133,6 +133,9 @@ pub mod method {
     pub const PROJECTS_LIST: &str = "projects/list";
     /// Run an extension's slash command and read its text.
     pub const EXTENSIONS_COMMAND: &str = "extensions/command";
+    /// What extensions show in a session, and the answer to one of their dialogs.
+    pub const EXTENSIONS_UI_READ: &str = "extensions/ui/read";
+    pub const EXTENSIONS_UI_ANSWER: &str = "extensions/ui/answer";
     /// Create, replace, edit, pause or resume the session's goal.
     pub const GOAL_SET: &str = "goal/set";
     pub const GOAL_CLEAR: &str = "goal/clear";
@@ -248,6 +251,8 @@ pub mod notification {
     /// Replay-server only: a harness fence, written after the gated event it follows.
     pub const REPLAY_FENCE: &str = "replay/fence";
     pub const RUNTIME_UPDATED: &str = "runtime/updated";
+    /// All that extensions show in a session, after each change.
+    pub const EXTENSIONS_UI_UPDATED: &str = "extensions/ui/updated";
     /// A `/btw` answer as written so far, for the request naming it.
     pub const SESSION_SIDE_QUESTION_DELTA: &str = "session/sideQuestion/delta";
     pub const SESSION_SNAPSHOT: &str = "session/snapshot";

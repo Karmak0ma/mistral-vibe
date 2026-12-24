@@ -172,6 +172,8 @@ SERVER_METHODS: tuple[str, ...] = (
     "diagnostics/logLevel/write",
     "events/read",
     "extensions/command",
+    "extensions/ui/answer",
+    "extensions/ui/read",
     "feedback/record",
     "feedback/shouldShow",
     "session/history/get",
@@ -2441,6 +2443,9 @@ class RuntimeSnapshot(ProtocolModel):
     active_approval_policy: ApprovalPolicySummary
     approval_policies: list[ApprovalPolicySummary]
     skills: list[SkillSummary]
+    # Whether Python extensions are or can be loaded, so that `extensions/ui/read` is
+    # of use.
+    extensions_active: bool = False
     # Slash commands of the user's Python extensions, run by `extensions/command`.
     extension_commands: list[CommandView] = Field(
         default_factory=list, exclude_if=lambda value: not value
@@ -4328,6 +4333,8 @@ class CommandView(ProtocolModel):
     name: str = Field(min_length=1)
     description: str
     input_hint: str | None = None
+    # A key that runs it from the prompt, such as `alt+s`. Only of an extension's.
+    shortcut: str | None = None
 
 
 class CommandsListParams(ProtocolModel):
@@ -4352,6 +4359,41 @@ class ExtensionCommandResponse(ProtocolModel):
     # A message for the model that the command stands for: the client sends it
     # as the user's next prompt.
     prompt: str | None = None
+
+
+class ExtensionDialogView(ProtocolModel):
+    """A question an extension asks the user."""
+
+    id: str
+    # Who asks.
+    extension: str
+    title: str
+    detail: str = ""
+    # One of these is the answer; None asks for a text.
+    options: list[str] | None = None
+
+
+class ExtensionUiState(ProtocolModel):
+    """All that extensions show in a session, as ``extensions/ui/updated`` sends it
+    after each change and ``extensions/ui/read`` answers it.
+    """
+
+    session_id: str
+    status: list[str]
+    dialogs: list[ExtensionDialogView]
+
+
+class ExtensionUiReadParams(ProtocolModel):
+    """Read what extensions show. From then on they may ask this client's user."""
+
+    session_id: str
+
+
+class ExtensionUiAnswerParams(ProtocolModel):
+    session_id: str
+    dialog_id: str
+    # None when the user closed the dialog.
+    answer: str | None = None
 
 
 class GoalGetParams(ProtocolModel):

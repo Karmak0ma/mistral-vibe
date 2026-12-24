@@ -75,6 +75,7 @@ fn the_usage_gauge_never_hides_so_its_navigation_letter_always_lands() {
             width,
             cwd: "~/work/dashboard/vibe/cli-rust",
             lead: 0,
+            status: 0,
             quit: None,
             tokens: (23_000, 600_000),
             context_unmeasured: false,

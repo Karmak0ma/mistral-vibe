@@ -67,6 +67,10 @@ pub fn adopt(app: &mut App, client: &Arc<Client>, state: &PublicSessionState, mo
     }
     // A viewed child the state no longer lists closes here.
     subagents::refresh(app);
+    // A live snapshot is of the session whose changes already arrive.
+    if mode != Adopt::Live {
+        crate::extension_ui::read(app, client);
+    }
 }
 
 /// Adopt `state`, then follow its folder from the one shown before, which the worktree tracking moves.

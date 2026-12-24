@@ -234,6 +234,8 @@ fn apply_ready(
     sync_session_log(app, &runtime);
     // Prompts typed while starting belong to no session yet: they wait for this one or the page's.
     let held = message_queue::take_held(app);
+    // First: adopting a session reads what its extensions show.
+    crate::extension_ui::apply_runtime(app, &runtime);
     crate::session_state::adopt(app, client, &state, Adopt::Replace);
     message_queue::append_held(app, held);
     if matches!(attach, startup::Attach::Resumed(_)) {
@@ -250,7 +252,6 @@ fn apply_ready(
     // Snapshot the usage baseline once the session attaches.
     app.session.usage_baseline = Some(session_exit::current_usage(app));
     app.completion.skills = startup::read_skills(&runtime);
-    app.extension_commands = crate::commands::extension::read(&runtime);
     app.voice.mode_enabled = config.voice_mode_enabled;
     app.voice.transcription = config.transcription;
     crate::narrator_manager::apply_runtime(app, &runtime);
@@ -411,7 +412,7 @@ pub fn apply_runtime_value(app: &mut App, runtime: &Value) {
         turn_summary::cancel(app);
     }
     app.completion.skills = startup_cache::read_skills(runtime);
-    app.extension_commands = crate::commands::extension::read(runtime);
+    crate::extension_ui::apply_runtime(app, runtime);
     model_picker::apply_runtime(app, runtime);
     crate::thinking_picker::apply_runtime(app, runtime);
     agents::apply_runtime(app, runtime);
@@ -671,6 +672,7 @@ fn is_session_event(event: &Notification) -> bool {
             | notification::ARTIFACTS_CREATED
             | notification::ARTIFACTS_UPDATED
             | notification::ARTIFACTS_DISMISSED
+            | notification::EXTENSIONS_UI_UPDATED
     )
 }
 
@@ -1025,6 +1027,7 @@ pub fn apply_notification(app: &mut App, client: &Arc<Client>, event: &Notificat
         notification::SESSION_SIDE_QUESTION_DELTA => {
             crate::side_question::stream(app, &event.params)
         }
+        notification::EXTENSIONS_UI_UPDATED => crate::extension_ui::on_updated(app, &event.params),
         // The handshake reads the runtime itself once the session is attached.
         notification::RUNTIME_UPDATED if !app.session.status.is_started() => {}
         // Narration cancels only on a narrator config change; a plain runtime

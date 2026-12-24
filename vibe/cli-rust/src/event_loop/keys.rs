@@ -280,6 +280,14 @@ pub(crate) fn dispatch_key(
         return exit;
     }
     drop_box_selection(app);
+    // Before the prompt's own keys: the user installed the extension that wants this one.
+    if matches!(
+        app.focus(),
+        Focus::Composer | Focus::Rail | Focus::SubagentList
+    ) && crate::extension_ui::run_shortcut(app, client, &key)
+    {
+        return false;
+    }
     if crate::rail::nav_key(app, client, &key) {
         return false;
     }

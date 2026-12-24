@@ -34,6 +34,7 @@ import threading
 from typing import Any, Literal, Protocol, overload
 
 from vibe.extensions._entry_log import Entry, EntryLog, Message
+from vibe.extensions._ui import Dialog, SessionUI
 
 type JsonObject = Mapping[str, Any]
 type EventName = Literal[
@@ -221,6 +222,8 @@ class SessionContext:
     notify: Callable[[str], None]
     # Of the main session, for a subagent too. Use what is below instead.
     control: SessionControl
+    # Dialogs and the status line.
+    ui: SessionUI
 
     @property
     def interactive(self) -> bool:
@@ -310,6 +313,9 @@ class Command:
     description: str
     run: CommandHandler
     argument_hint: str = ""
+    # A key that runs it from the prompt, without arguments: ``f2``, or ``ctrl+``,
+    # ``alt+`` or ``ctrl+alt+`` with a letter, a digit or an arrow such as ``up``.
+    shortcut: str | None = None
 
 
 @dataclass(slots=True)
@@ -383,6 +389,7 @@ __all__ = [
     "Command",
     "CommandResult",
     "ContextEvent",
+    "Dialog",
     "EditMessages",
     "Entry",
     "EntryLog",
@@ -396,6 +403,7 @@ __all__ = [
     "SessionControl",
     "SessionEndEvent",
     "SessionStartEvent",
+    "SessionUI",
     "Tool",
     "ToolCallEvent",
     "ToolError",

@@ -1040,6 +1040,7 @@ pub struct App {
     pub loops: crate::loops::LoopsApp,
     pub storage: crate::storage_panel::State,
     pub extension_commands: Vec<crate::commands::extension::ExtensionCommand>,
+    pub extension_ui: crate::extension_ui::State,
     /// The latest written todo list, never seeded from history.
     pub todo_tracker: crate::todo_tracker::TodoTracker,
     pub todo_sidebar: crate::todo_tracker::TodoSidebar,

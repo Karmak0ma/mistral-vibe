@@ -260,7 +260,6 @@ from vibe.core.tools.models import ToolPermission
 from vibe.core.tools.permissions import PermissionStore
 from vibe.core.utils.matching import name_matches, non_blank_patterns
 from vibe.core.utils.shell import VIBE_SESSION_ENV
-from vibe.extensions import Command
 from vibe.observability.logging import logger
 from vibe.utils import AgentEntrypoint
 from vibe.utils.api_keys import (
@@ -3379,7 +3378,7 @@ class HarnessProcess:
                 runtime=build_unified_runtime_snapshot(
                     orchestrator,
                     agent_view,
-                    extension_commands=self.extensions.commands,
+                    extensions=self.extensions,
                     issues=[
                         *plugin_issues(session_plugins),
                         *skill_issues,
@@ -4833,7 +4832,7 @@ def build_unified_runtime_snapshot(
     *,
     issues: Sequence[ConfigIssue] = (),
     skills: Iterable[SkillInfo] = (),
-    extension_commands: Iterable[Command] = (),
+    extensions: ExtensionHost | None = None,
     tools: Iterable[str] = (),
     hooks_count: int = 0,
     auto_approve: bool = False,
@@ -4889,13 +4888,15 @@ def build_unified_runtime_snapshot(
         active_approval_policy=selection.active_approval_policy,
         approval_policies=selection.approval_policies,
         skills=project_skill_summaries(skills),
+        extensions_active=extensions is not None and extensions.active,
         extension_commands=[
             CommandView(
                 name=command.name,
                 description=command.description,
                 input_hint=command.argument_hint or None,
+                shortcut=command.shortcut,
             )
-            for command in extension_commands
+            for command in (extensions.commands if extensions is not None else ())
         ],
         tools=[ToolSummary(name=name) for name in tools],
         stats=AgentStatsSnapshot(

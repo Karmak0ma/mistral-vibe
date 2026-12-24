@@ -75,6 +75,12 @@ raises `ToolError` to refuse a call; the model reads the message. A tool has
 any, is sent to the model as the user's next message. A built-in command of the
 same name wins.
 
+`Command(..., shortcut="alt+s")` also gives it a key, which runs it without arguments
+while the prompt has the focus. A shortcut is `f1` to `f12`, or `ctrl+`, `alt+` or
+`ctrl+alt+` with a letter, a digit, `up`, `down`, `left` or `right`. It takes the key from
+Vibe, except the few that work everywhere, such as Ctrl+C. Two extensions cannot have
+the same one.
+
 ## Events
 
 Register a handler with `@vibe.on("<event>")`. It gets the event and the session.
@@ -162,6 +168,40 @@ The model reads the text as it is. Say in it where it comes from.
 `vibe.replaces_subagents = True` turns Vibe's own subagents off while the extension is
 loaded. It is for an extension that brings its own.
 
+## Asking the user, and the status line
+
+`session.ui` works from the same places as the parts above, also in Vibe's own subagents.
+
+| Part of `session.ui` | Gives |
+| --- | --- |
+| `select(title, options, detail="")` | The option the user chose, or `None` |
+| `confirm(title, detail="")` | `True` for yes |
+| `input(title, detail="")` | The text the user typed, which may have several lines, or `None` |
+| `set_status(text)` | A few words in the bottom line until they change; `None` takes them away |
+| `available` | Whether a terminal shows the dialogs |
+
+A dialog takes the place of the prompt. `await` it in an `async` function, and call
+`.result()` in a plain one:
+
+```python
+colour = await session.ui.select("Which colour?", ["red", "green"])
+sure = session.ui.confirm("Delete it?", detail="It cannot be undone.").result()
+```
+
+- The time limit of a handler, tool or command rests while its dialog waits. A `context`
+  handler is the exception, so ask somewhere else.
+- `None`, or `False` from `confirm`, is the answer when the user presses Esc and also when
+  nobody can answer: in `vibe -p`, and after the session closed. So let it mean the safe
+  choice.
+- A dialog closes when the function that opened it ends, for example because the user
+  stopped the turn. One opened by a task that outlives its function stays, until the
+  session closes or `/reload`.
+- Dialogs wait for each other, for Vibe's own questions, and for a user who is typing.
+
+Each extension has one place in the bottom line. All together get 40 columns, and less in a
+narrow terminal. `set_status` does nothing in a subagent. A session has no status before
+`session_start`, which comes with the first turn or command.
+
 ## Editing what the model is sent
 
 `context` gets `messages`, a flat view of the request. The history of the session
@@ -231,7 +271,7 @@ command's answer.
   once per session, and the log has the details.
 - `tool_call` is the exception. A check that failed must not let the call through,
   so the call is refused.
-- A command has 60 seconds.
+- A command has 60 seconds, not counting its dialogs.
 - `context` that fails 3 times in a row rests until the next turn.
 - An extension that ends the process, blocks the event loop or leaks memory does so
   for every session of the process. Vibe cannot prevent that.

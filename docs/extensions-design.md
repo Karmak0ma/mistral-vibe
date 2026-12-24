@@ -1,6 +1,6 @@
-# Design: extensions, version 2 (stages 1 to 3)
+# Design: extensions, version 2 (stages 1 to 4)
 
-Status: all three are built. The contract of what exists is
+Status: all four are built. The contract of what exists is
 [extensions.md](extensions.md).
 
 Goal: extensions in this personal fork that can do what the owner's pi extensions
@@ -9,7 +9,7 @@ do. The stages are:
 1. **Base**: parallel calls, cancellation, no fixed tool time limit, `/reload`.
 2. **Session control**: messages into a session, interruption, turn outcomes.
 3. **Subagents in Herdr panes**, an extension that proves stages 1 and 2.
-4. Simple UI: dialogs, status line, shortcuts. Not designed here.
+4. **Simple UI**: dialogs, a status line, shortcuts.
 5. Full UI: panels and custom screens. Not designed here.
 
 ## Decisions already made
@@ -255,6 +255,23 @@ instructions as the text.
   paused child keeps its pane. A closed child is continued with `--resume`.
 - **Cost**: Vibe's limits and totals of the parent do not include these children.
 
+## Stage 4: simple UI
+
+| Part | Choice | Reason |
+| --- | --- | --- |
+| Dialogs | Vibe's own question box, with one more source of questions | It already queues, waits for a typing user, tells Herdr that the session is blocked, and has mouse support |
+| Transport | The whole UI state after each change; the client compares | A message with "open" or "close" can be lost at a switch of sessions. Here the client reads the state once and is right again |
+| Not the callbacks of the Session API | | They belong to a turn and stay in the history. An extension also asks when no turn runs |
+| Availability | A client that never read the state gets no dialogs | `vibe -p` and editors would wait for ever for an answer |
+| Time limits | Rest while a dialog waits | 15 seconds are for a fault, not for a user who reads |
+| Life of a dialog | Ends with the call that opened it | Otherwise a stopped turn leaves a question whose answer nobody reads |
+| Shortcuts | A key of a slash command | No second way to run something. The key is in the command list |
+| Status | One text for each extension, 40 columns for all | The path and Vibe's gauges must stay readable |
+
+The server names in its runtime state whether it has extensions, and the client asks only
+then. So Vibe without extensions sends what it always sent, and the recorded sessions in
+`client-e2e` hold.
+
 ## Tests
 
 Each has a real risk behind it. No test repeats what another one covers.
@@ -266,9 +283,11 @@ Each has a real risk behind it. No test repeats what another one covers.
    turn ends, and after the user stopped a turn; `turn_settled` for each outcome.
 3. Stage 3: the task logic against a fake `herdr` command, and one run in real panes
    that repeats the measured table through the tools.
+4. Stage 4: the time limit and the life of a dialog against the host; the client's
+   comparison of states in Rust; one run in a terminal with a command, a guard and a key.
 
 ## Not included
 
-Live progress of a tool in the transcript, dialogs, returning images, model calls,
-other providers, and sessions other than the current one. They belong to stages 4
-and 5, or wait until an extension needs them.
+Live progress of a tool in the transcript, returning images, model calls,
+other providers, and sessions other than the current one. They belong to stage 5,
+or wait until an extension needs them.

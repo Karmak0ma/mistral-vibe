@@ -54,6 +54,7 @@ REQUESTS_A_VIEW_SENDS = PROCESS_SUBSCRIBE_REQUESTS | frozenset({
     "artifacts/sync",
     "config/read",
     "events/read",
+    "extensions/ui/read",
     "goal/get",
     "loops/list",
     "plugin/reload",

@@ -239,6 +239,10 @@ fn respond(app: &mut App, client: &Arc<Client>, result: UserQuestionResult) {
     show_pending(app);
     let address = match source {
         Some(QuestionSource::Callback(address)) => address,
+        Some(QuestionSource::Extension(id)) => {
+            crate::extension_ui::answer(app, client, id, result);
+            return settle_loading(app);
+        }
         None => return settle_loading(app),
     };
     let retry = (!result.cancelled).then(|| (address.clone(), request));

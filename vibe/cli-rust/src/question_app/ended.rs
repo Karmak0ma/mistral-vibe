@@ -25,13 +25,18 @@ pub fn on_child_updated(app: &mut App, child: &PublicChildSession) {
 /// Close the questions of the sessions `gone` names, open or queued, unanswered; true when any closed.
 pub fn dismiss_sessions(app: &mut App, gone: impl Fn(Option<&str>) -> bool) -> bool {
     let state = &app.question_app;
+    // The dialogs of extensions belong to the session shown, also those a subagent asks.
+    let shown = app.session.session_id.as_deref();
     // Queued ones first: closing the open one shows the next queued question.
     let stale: Vec<QuestionSource> = state
         .pending
         .iter()
         .map(|(source, _)| source)
         .chain(state.source.iter().filter(|_| state.open))
-        .filter(|QuestionSource::Callback(address)| gone(address.session_id.as_deref()))
+        .filter(|source| match source {
+            QuestionSource::Callback(address) => gone(address.session_id.as_deref()),
+            QuestionSource::Extension(_) => gone(shown),
+        })
         .cloned()
         .collect();
     for source in &stale {

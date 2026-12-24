@@ -31,10 +31,33 @@ pub const MAX_PENDING_QUESTIONS: usize = 64;
 const DEFAULT_TYPING_DEBOUNCE_MS: u64 = 1000;
 const TYPING_DEBOUNCE_ENV_VAR: &str = "VIBE_TYPING_GRACE_PERIOD_MS";
 
-/// Who answers the open question: a server callback.
+/// Who gets the answer to a question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QuestionSource {
     Callback(CallbackAddress),
+    /// The dialog of a Python extension with this ID.
+    Extension(String),
+}
+
+/// The extension dialogs that are open or queued.
+pub fn extension_dialogs(app: &App) -> Vec<String> {
+    let state = &app.question_app;
+    let open = state.source.iter().filter(|_| state.open);
+    let queued = state.pending.iter().map(|(source, _)| source);
+    open.chain(queued)
+        .filter_map(|source| match source {
+            QuestionSource::Extension(id) => Some(id.clone()),
+            QuestionSource::Callback(_) => None,
+        })
+        .collect()
+}
+
+/// Queue an extension's question, unless it is there already.
+pub fn ask(app: &mut App, source: QuestionSource, request: UserQuestionRequest) {
+    if !delivered(app, &source) {
+        app.question_app.pending.push_back((source, request));
+        show_pending(app);
+    }
 }
 
 /// Whether a `user_input` callback question is open or waiting to open.

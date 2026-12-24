@@ -293,6 +293,7 @@ from vibe.app_server._extension_host import (
     ExtensionSessionFacts,
 )
 from vibe.app_server._extension_messages import ExtensionMessages
+from vibe.app_server._extension_ui import ExtensionScreen
 from vibe.app_server._feedback import FeedbackController
 from vibe.app_server._goal import GOAL_TOOL_NAMES, GoalController
 from vibe.app_server._goal_cost import GoalSpend, GoalSpendMeter, ModelRates
@@ -1046,6 +1047,8 @@ from vibe.app_server.protocol import (
     EventNotificationParams,
     ExtensionCommandParams,
     ExtensionCommandResponse,
+    ExtensionUiAnswerParams,
+    ExtensionUiReadParams,
     HistoryEntryAddedParams,
     IdentityReadParams,
     IdentityReadResponse,
@@ -9963,6 +9966,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             cwd=adapter._cwd_path(),
             root_session_id=adapter.session_id,
             control=adapter._extension_messages.on_this_loop(),
+            screen=adapter._extension_screen.on_this_loop(),
         )
 
     def compact_when_turn_ends(self, session_id: str, instructions: str) -> None:
@@ -15160,6 +15164,10 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._follower.add_consumer(self._process_wake)
         self._extension_messages = ExtensionMessages(self)
         self._follower.add_consumer(self._extension_messages)
+        self._extension_screen = ExtensionScreen(
+            lambda: self.session_id,
+            partial(self._notify_client, "extensions/ui/updated"),
+        )
         self._auto_fix_reported: set[str] = set()
         # Goals share the loops' gate: both start work without the user.
         self._goal = UnifiedSessionGoal(
@@ -16177,6 +16185,15 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                 response = ExtensionCommandResponse(
                     text=result.text, prompt=result.prompt
                 )
+            case "extensions/ui/read":
+                read_params = validate_params(ExtensionUiReadParams, raw_params)
+                self._require_session(read_params.session_id)
+                response = self._extension_screen.read()
+            case "extensions/ui/answer":
+                answer = validate_params(ExtensionUiAnswerParams, raw_params)
+                self._require_session(answer.session_id)
+                self._extension_screen.answer(answer.dialog_id, answer.answer)
+                response = EmptyResponse()
             case _ if method.startswith("goal/"):
                 result = await self._goal.controller.dispatch(method, raw_params)
                 await self._goal.flush_notices()

@@ -75,7 +75,9 @@ fn open_question(app: &App) -> Option<&str> {
         .source
         .as_ref()
         .filter(|_| app.question_app.open)?;
-    let question_app::QuestionSource::Callback(address) = source;
+    let question_app::QuestionSource::Callback(address) = source else {
+        panic!("not a callback");
+    };
     Some(address.callback_id.as_str())
 }
 

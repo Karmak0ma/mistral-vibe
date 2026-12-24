@@ -23,12 +23,16 @@ from vibe.app_server._extension_host import (
     ExtensionSessionFacts,
     load_extensions,
 )
+from vibe.app_server._extension_ui import ExtensionScreen
 from vibe.app_server._tool_calls import ToolCall, ToolFailed, ToolSucceeded
+from vibe.app_server.protocol import ExtensionUiState
 from vibe.extensions import (
+    Command,
     CommandResult,
     ContextEvent,
     EditMessages,
     ExtensionAPI,
+    FolderTrust,
     SessionContext,
     Tool,
     ToolCallEvent,
@@ -46,6 +50,10 @@ class _Control:
 
     interactive = True
     approval_policy = "default"
+    model = "medium"
+
+    def folder_trust(self, folder: Path) -> FolderTrust:
+        raise AssertionError("not expected here")
 
     def send(self, text: str, *, wake: bool) -> None:
         raise AssertionError("not expected here")
@@ -59,6 +67,11 @@ class _Sessions:
 
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.sent: list[ExtensionUiState] = []
+        self.screen = ExtensionScreen(lambda: "one", self._notify)
+
+    async def _notify(self, state: ExtensionUiState) -> None:
+        self.sent.append(state)
 
     def facts(self, session_id: str) -> ExtensionSessionFacts:
         return ExtensionSessionFacts(
@@ -67,6 +80,7 @@ class _Sessions:
             cwd=self.root,
             root_session_id=session_id,
             control=_Control(),
+            screen=self.screen.on_this_loop(),
         )
 
 
@@ -207,8 +221,6 @@ async def test_a_command_answers_with_what_it_notified(tmp_path: Path) -> None:
     async def greet(args: str, session: SessionContext) -> CommandResult:
         session.notify("one moment")
         return CommandResult(text=f"hello {args}", prompt="Say hello.")
-
-    from vibe.extensions import Command
 
     api.register_command(Command("greet", "Greets", greet))
     sessions = _Sessions(tmp_path)
@@ -384,3 +396,130 @@ def test_a_subagent_goes_without_some_extensions(
     host = ExtensionHost.installed(tmp_path)
 
     assert [command.name for command in host.commands] == loaded
+
+
+async def _dialog(sessions: _Sessions) -> str:
+    """The ID of the one open dialog, once there is one."""
+    async with asyncio.timeout(10):
+        while not (dialogs := sessions.screen.read().dialogs):
+            await asyncio.sleep(0.01)
+    [dialog] = dialogs
+    return dialog.id
+
+
+@pytest.mark.asyncio
+async def test_the_time_limit_rests_while_the_user_is_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("vibe.app_server._extension_host._COMMAND_TIMEOUT_S", 0.5)
+    api = ExtensionAPI("asks", tmp_path)
+
+    def plain(args: str, session: SessionContext) -> CommandResult:
+        chosen = session.ui.select("Which?", ["a", "b"]).result()
+        return CommandResult(f"{chosen} {session.ui.confirm('Sure?').result()}")
+
+    async def slow(args: str, session: SessionContext) -> CommandResult:
+        text = await session.ui.input("What?")
+        await asyncio.sleep(10)
+        return CommandResult(text or "")
+
+    api.register_command(Command("plain", "", plain))
+    api.register_command(Command("slow", "", slow))
+    sessions = _Sessions(tmp_path)
+    host = ExtensionHost([api])
+    host.serve(sessions.facts)
+
+    # No client that shows it: answered as by Esc, and nobody waits.
+    unseen = await host.run_command("one", "plain", "")
+    sessions.screen.read()
+    running = asyncio.ensure_future(host.run_command("one", "plain", ""))
+    first = await _dialog(sessions)
+    await asyncio.sleep(1)
+    sessions.screen.answer(first, "b")
+    while (second := await _dialog(sessions)) == first:
+        await asyncio.sleep(0.01)
+    sessions.screen.answer(second, "Yes")
+    answered = await running
+    # The limit goes on after the answer.
+    running = asyncio.ensure_future(host.run_command("one", "slow", ""))
+    sessions.screen.answer(await _dialog(sessions), "text")
+    late = await asyncio.wait_for(running, 5)
+
+    assert unseen == CommandResult("None False")
+    assert answered == CommandResult("b True")
+    assert late is not None and "no answer within" in late.text
+    assert sessions.sent[-1].dialogs == []
+
+
+@pytest.mark.asyncio
+async def test_what_an_extension_shows_goes_with_the_code_that_showed_it(
+    tmp_path: Path,
+) -> None:
+    api = ExtensionAPI("asks", tmp_path)
+    released = threading.Event()
+
+    def ask(call: ToolInvocation, session: SessionContext) -> str:
+        session.ui.set_status("asking\x1b[31m\nyou")
+        assert session.ui.input("What?").result() is None
+        released.set()
+        return ""
+
+    async def ask_later(call: ToolInvocation, session: SessionContext) -> str:
+        async def later() -> None:
+            session.state["answer"] = await session.ui.confirm("Go on?")
+
+        session.state["task"] = asyncio.create_task(later())
+        return "asked"
+
+    async def told(call: ToolInvocation, session: SessionContext) -> str:
+        await session.state["task"]
+        return str(session.state["answer"])
+
+    for tool in (ask, ask_later, told):
+        api.register_tool(Tool(tool.__name__, "", {}, tool))
+    sessions = _Sessions(tmp_path)
+    sessions.screen.read()
+    host = ExtensionHost([api])
+    host.serve(sessions.facts)
+    run = host.tool_runner("one")
+
+    # The user interrupts the turn: a thread that waits for the answer goes on.
+    asking = asyncio.ensure_future(run(_call("asks__ask")))
+    await _dialog(sessions)
+    status = sessions.screen.read().status
+    asking.cancel()
+    await asyncio.gather(asking, return_exceptions=True)
+    freed = await asyncio.to_thread(released.wait, 10)
+    interrupted = sessions.screen.read().dialogs
+
+    # A task outlives the call that started it, and so does its question.
+    await run(_call("asks__ask_later"))
+    sessions.screen.answer(await _dialog(sessions), "Yes")
+    later = await run(_call("asks__told"))
+
+    await run(_call("asks__ask_later"))
+    await _dialog(sessions)
+    await host.end_session("one")
+    ended = sessions.screen.read()
+
+    assert status == ["asking[31m you"]
+    assert freed and interrupted == []
+    assert later == ToolSucceeded(text="True")
+    assert (ended.status, ended.dialogs) == ([], [])
+
+
+def test_a_shortcut_must_be_a_key_no_other_extension_has(tmp_path: Path) -> None:
+    folder = tmp_path / "extensions"
+    folder.mkdir()
+    for name, key in (("one", "alt+s"), ("two", "alt+s"), ("three", "x")):
+        (folder / f"{name}.py").write_text(
+            "from vibe.extensions import Command\n"
+            "def extension(vibe):\n"
+            f"    vibe.register_command(Command('{name}', '', None, shortcut='{key}'))\n"
+        )
+
+    loaded, problems = load_extensions(folder, tmp_path / "data")
+
+    assert [api.name for api in loaded] == ["one"]
+    assert "'x' cannot be a shortcut" in problems[0].message
+    assert "alt+s is another extension's" in problems[1].message

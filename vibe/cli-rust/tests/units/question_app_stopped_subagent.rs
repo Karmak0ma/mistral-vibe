@@ -49,6 +49,7 @@ fn child(status: &str) -> PublicChildSession {
 fn open_session(app: &App) -> Option<&str> {
     match app.question_app.source.as_ref()? {
         QuestionSource::Callback(address) => address.session_id.as_deref(),
+        QuestionSource::Extension(_) => None,
     }
 }
 

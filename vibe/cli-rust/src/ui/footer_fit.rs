@@ -50,6 +50,9 @@ pub struct Inputs<'a> {
     pub cwd: &'a str,
     /// Width of a leading hint before the cwd (e.g. `← sessions · `); dropped first when narrow.
     pub lead: usize,
+    /// Width of what extensions show before the gauges, its separator included. The cwd
+    /// shortens for it, and the leading hint gives way to it.
+    pub status: usize,
     /// The quit hint's width; it replaces the cwd and never shrinks.
     pub quit: Option<usize>,
     pub tokens: (u64, u64),
@@ -110,11 +113,15 @@ pub fn fit(inputs: Inputs) -> Fitted {
         let Some(slot) = ladder.next() else { break };
         segments[slot.index()].at += 1;
     }
+    let status = match total(&segments, inputs.status + floor) <= inputs.width {
+        true => inputs.status,
+        false => 0,
+    };
     // The leading hint never shrinks a gauge, drops when there is no cwd, and never pushes the cwd past its floor.
     let lead = if !quit
         && cwd_full > 0
         && inputs.lead > 0
-        && total(&segments, inputs.lead + floor) <= inputs.width
+        && total(&segments, inputs.lead + status + floor) <= inputs.width
     {
         inputs.lead
     } else {
@@ -122,7 +129,7 @@ pub fn fit(inputs: Inputs) -> Fitted {
     };
     let cwd_width = (1..=cwd_full)
         .rev()
-        .find(|&cells| total(&segments, lead + cells) <= inputs.width)
+        .find(|&cells| total(&segments, lead + status + cells) <= inputs.width)
         .unwrap_or(0);
     let [usage, context] = segments.map(|segment| segment.current());
     Fitted {

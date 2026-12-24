@@ -52,6 +52,7 @@ ui_events! {
     Queue(message_queue::QueueEvent),
     Approval(approval::Event),
     Question(question_app::Event),
+    ExtensionUi(crate::extension_ui::Event),
     Feedback(feedback::Event),
     PasteImage(paste_image::Event),
     Narrator(turn_summary::Event),
@@ -99,6 +100,7 @@ pub fn apply(app: &mut App, client: &Arc<Client>, event: UiEvent) {
         UiEvent::OidcMigrationReconciled(event) => {
             crate::oidc_migration::apply_bypass_reconciled(app, event)
         }
+        UiEvent::ExtensionUi(event) => crate::extension_ui::apply_event(app, event),
         UiEvent::Feedback(event) => feedback::apply_event(app, event),
         UiEvent::Narrator(event) => turn_summary::apply_event(app, event),
         UiEvent::Sessions(event) => sessions_page::apply_event(app, client, event),

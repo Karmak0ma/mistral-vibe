@@ -6,6 +6,8 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use super::bottom_bar_parts::{link_areas, sessions_hint, span_area, spans};
 use super::bottom_bar_targets::gauge_at;
@@ -16,6 +18,11 @@ use crate::app::App;
 use crate::rail::nav::{self, Chrome};
 use crate::selection::{cells, Granularity};
 use crate::utils::paths::collapse_home;
+
+/// What the status texts of all extensions may take from the cwd together.
+const MAX_STATUS_WIDTH: usize = 40;
+/// Less of a status text says nothing.
+const MIN_STATUS_WIDTH: u16 = 6;
 
 /// What a click on a painted bar link does.
 #[derive(Clone)]
@@ -78,10 +85,16 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     let letters = [&cwd_letter, &usage_letter, &context_letter]
         .into_iter()
         .flatten();
+    let status = elide_end(&app.extension_ui.status.join(GAUGE_SEP), MAX_STATUS_WIDTH);
+    let status_width = match status.width() {
+        0 => 0,
+        width => width + GAUGE_SEP.width(),
+    };
     let fitted = footer_fit::fit(footer_fit::Inputs {
         width: (area.width as usize).saturating_sub(letters.map(Span::width).sum()),
         cwd: &cwd,
         lead: lead_width,
+        status: status_width,
         quit: quit.as_ref().map(Line::width),
         tokens: app.session.tokens,
         context_unmeasured: app.session.context_unmeasured
@@ -159,6 +172,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
             ..area
         },
     );
+    draw_extension_status(&status, f, area, area.x + left_width, right_x);
     f.render_widget(
         Paragraph::new(right),
         Rect {
@@ -181,6 +195,39 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     }
     super::reverse_search::draw_caret(app, f, area);
     paint_selection(app, f, area);
+}
+
+/// The status texts of extensions, right before the gauges and cut to the room between `left`
+/// and `right`.
+fn draw_extension_status(text: &str, f: &mut Frame, area: Rect, left: u16, right: u16) {
+    let gap = u16::from(right < area.right()) * GAUGE_SEP.width() as u16;
+    let room = right.saturating_sub(left + 1 + gap);
+    if text.is_empty() || room < MIN_STATUS_WIDTH {
+        return;
+    }
+    let text = elide_end(text, room as usize);
+    let text = match gap {
+        0 => text,
+        _ => format!("{text}{GAUGE_SEP}"),
+    };
+    let width = text.width() as u16;
+    let at = Rect::new(right - width, area.y, width, 1);
+    f.render_widget(Paragraph::new(Span::styled(text, theme::muted_style())), at);
+}
+
+/// `text` in at most `width` cells, with an ellipsis for what is cut.
+fn elide_end(text: &str, width: usize) -> String {
+    if text.width() <= width {
+        return text.to_owned();
+    }
+    let mut cut = String::new();
+    for grapheme in text.graphemes(true) {
+        if cut.width() + grapheme.width() + 1 > width {
+            break;
+        }
+        cut.push_str(grapheme);
+    }
+    format!("{}…", cut.trim_end())
 }
 
 /// Highlight the bottom-bar selection and, on a pending release, copy its text.

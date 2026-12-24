@@ -51,6 +51,7 @@ from weakref import WeakMethod
 
 from pydantic import ValidationError
 
+from vibe.app_server._extension_ui import RUN, ExtensionScreen, ExtensionUI, Run
 from vibe.app_server._tool_calls import (
     ToolCall,
     ToolFailed,
@@ -124,6 +125,11 @@ _STATE_DIRNAME: Final = "extensions"
 _MODULE_PREFIX: Final = "vibe_extension_"
 _NAME: Final = re.compile(r"[a-z][a-z0-9_]*")
 _COMMAND_NAME: Final = re.compile(r"[a-z][a-z0-9_-]*")
+# Nothing that is typed into the prompt or that terminals do not tell apart, such as a
+# capital letter with a modifier.
+_SHORTCUT: Final = re.compile(
+    r"(ctrl\+alt|ctrl|alt)\+([a-z0-9]|up|down|left|right)|f([1-9]|1[0-2])"
+)
 
 _HANDLER_TIMEOUT_S: Final = 15.0
 _COMMAND_TIMEOUT_S: Final = 60.0
@@ -143,6 +149,8 @@ class ExtensionSessionFacts:
     # The session's own ID, or for a subagent the one it runs under.
     root_session_id: str
     control: SessionControl
+    # Also of the main session.
+    screen: ExtensionScreen
 
 
 type ExtensionSessionLookup = Callable[[str], ExtensionSessionFacts | None]
@@ -167,6 +175,7 @@ class _Running:
 
     api: ExtensionAPI
     context: SessionContext
+    ui: ExtensionUI
     # What the user is told at the next model call.
     notices: list[str]
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -235,6 +244,9 @@ class ExtensionHost:
                         ended.append(session.running.pop(name))
                         if api := self._extensions.get(name):
                             replaced.append((session_id, api))
+            for running in ended:
+                # Before the new version shows something in the same place.
+                running.ui.close()
             await self._end(ended, SessionEndEvent("reload"))
             # Now and not at the next event: the old version may have stopped work
             # that the new one has to go on with.
@@ -427,6 +439,9 @@ class ExtensionHost:
         ]
         sessions = [self._sessions.pop(session_id) for session_id in ended]
         running = [each for session in sessions for each in session.running.values()]
+        for each in running:
+            # First: a session_end handler must not wait for an answer.
+            each.ui.close()
         await self._end(running, SessionEndEvent("closed"))
 
     def turn_settled(self, session_id: str, event: TurnSettledEvent) -> None:
@@ -654,16 +669,19 @@ class ExtensionHost:
             entries = EntryLog(path if facts.persistent else None)
             session.entries[api.name] = entries
         notices: list[str] = []
+        is_subagent = facts.root_session_id != session_id
+        ui = facts.screen.ui(api.name, main=not is_subagent)
         context = SessionContext(
             session_id=session_id,
             cwd=facts.cwd,
-            is_subagent=facts.root_session_id != session_id,
+            is_subagent=is_subagent,
             state={},
             entries=entries,
             notify=notices.append,
             control=facts.control,
+            ui=ui,
         )
-        running = _Running(api, context, notices)
+        running = _Running(api, context, ui, notices)
         # A handler that was already on its way during a reload finishes with the
         # old version. It must not take the place of the new one.
         if self._extensions.get(api.name) is api:
@@ -743,12 +761,20 @@ async def _invoke(
     cap = asyncio.timeout(timeout_s)
     try:
         async with cap:
-            answer = (
-                function(argument, context)
-                if inspect.iscoroutinefunction(function)
-                else await _in_thread(function, argument, context)
-            )
-            return await cast("Awaitable[Any]", answer) if _waits(answer) else answer
+            run = Run(cap)
+            entered = RUN.set(run)
+            try:
+                answer = (
+                    function(argument, context)
+                    if inspect.iscoroutinefunction(function)
+                    else await _in_thread(function, argument, context)
+                )
+                return (
+                    await cast("Awaitable[Any]", answer) if _waits(answer) else answer
+                )
+            finally:
+                RUN.reset(entered)
+                run.end()
     except ToolError:
         raise
     # SystemExit too: from a task it would end the whole process.
@@ -884,6 +910,7 @@ def load_extensions(
     loaded: list[ExtensionAPI] = []
     problems: list[ConfigIssue] = []
     commands: set[str] = set()
+    shortcuts: set[str] = set()
     for path in sorted(folder.iterdir()):
         name = path.stem
         if path.name.startswith(("_", ".")) or name in disabled:
@@ -893,7 +920,7 @@ def load_extensions(
             continue
         try:
             api = _load(name, source, data_root / name)
-            _require_free(api, commands)
+            _require_free(api, commands, shortcuts)
         # The module is the user's code and can raise anything, SystemExit too.
         except (Exception, SystemExit) as error:
             logger.warning("Extension %s did not load", source, exc_info=True)
@@ -904,21 +931,41 @@ def load_extensions(
             )
             message = f"The extension {name} did not load: {detail}"
             api = (earlier or {}).get(name)
-            if api is not None and not commands & api.commands.keys():
+            if api is not None and _is_free(api, commands, shortcuts):
                 message += " (its earlier version goes on)"
             else:
                 api = None
             problems.append(ConfigIssue(file=str(source), message=message))
         if api is not None:
             commands |= api.commands.keys()
+            shortcuts |= _shortcuts(api)
             loaded.append(api)
     return loaded, problems
 
 
-def _require_free(api: ExtensionAPI, commands: Collection[str]) -> None:
+def _shortcuts(api: ExtensionAPI) -> set[str]:
+    return {each.shortcut for each in api.commands.values() if each.shortcut}
+
+
+def _require_free(
+    api: ExtensionAPI, commands: Collection[str], shortcuts: Collection[str]
+) -> None:
     for name in sorted(api.commands):
         if name in commands:
             raise ExtensionLoadError(f"/{name} is another extension's")
+    for shortcut in sorted(_shortcuts(api)):
+        if shortcut in shortcuts:
+            raise ExtensionLoadError(f"{shortcut} is another extension's")
+
+
+def _is_free(
+    api: ExtensionAPI, commands: Collection[str], shortcuts: Collection[str]
+) -> bool:
+    try:
+        _require_free(api, commands, shortcuts)
+    except ExtensionLoadError:
+        return False
+    return True
 
 
 def _load(name: str, source: Path, data_dir: Path) -> ExtensionAPI:
@@ -942,6 +989,11 @@ def _load(name: str, source: Path, data_dir: Path) -> ExtensionAPI:
     for command in api.commands.values():
         if not _COMMAND_NAME.fullmatch(command.name):
             raise ExtensionLoadError(f"{command.name!r} is not a command name")
+        if command.shortcut and not _SHORTCUT.fullmatch(command.shortcut):
+            raise ExtensionLoadError(f"{command.shortcut!r} cannot be a shortcut")
+    keys = [each.shortcut for each in api.commands.values() if each.shortcut]
+    if len(keys) != len(set(keys)):
+        raise ExtensionLoadError("two of its commands have the same shortcut")
     return api
 
 
