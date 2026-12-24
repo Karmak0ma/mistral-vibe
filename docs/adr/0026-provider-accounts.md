@@ -1,0 +1,44 @@
+# 0026 Accounts of Other Model Providers
+
+Status: accepted (fork). Date: 2026-12-24.
+
+## Context
+
+Vibe could already speak to Anthropic and OpenAI, but a user had to write providers and
+models by hand and could not use a subscription.
+
+## Decision
+
+- **Only ways the provider offers to other programs.** Claude plans go through the
+  unmodified Claude Code, as Anthropic asks
+  (<https://code.claude.com/docs/en/legal-and-compliance>). ChatGPT plans go through
+  "Sign in with ChatGPT". Vibe always names itself. Copying the client ID or the headers
+  of a vendor's own program would be simpler and is what several programs do, but it
+  can cost the user the account.
+- **Claude Code is a transport, not an agent.** `ClaudeCodeClient` takes the place of the
+  HTTP client under the Anthropic adapter. It returns the provider's own stream, so
+  parsing, retries, usage and cancelling are the same code as for a key. It is a port of
+  [pi-claude-code](https://github.com/earendil-works/pi-claude-code) (MIT). One process
+  per request: keeping one only helps after an answer without a tool call, which is once
+  a turn, and the start costs less than a second.
+- **Vibe's conversation wins.** Claude Code gets the whole conversation, but adds
+  reminders to it and drops thinking it cannot place. The relay puts Vibe's messages back
+  and refuses a request with another number of user messages, which a new version of
+  Claude Code could cause.
+- **Accounts are a configuration layer** just above the defaults (`AccountsLayer`), read
+  from `accounts.json`. Everything that works with models needs no other source, and the
+  user's own entries win.
+- **Keys stay where Vibe keeps keys**: `setup/store-credential`, the keyring and `.env`.
+  `accounts.json` holds a secret only for ChatGPT.
+- **`/login` and `/logout` are a built-in extension** (ADR 0025) for their dialogs. Only
+  the Mistral sign-in and the masked key prompt stay in the terminal client, which the
+  command's `then` asks for.
+
+## Consequences
+
+- A change of Claude Code's protocol can break its models until Vibe follows. The error
+  names Claude Code. `VIBE_TEST_CLAUDE_CODE=1` runs the tests against the installed one.
+- The model facts age. A newer model works with cautious assumptions until
+  `models.json` is made again.
+- Copilot is left out: its SDK is an agent of its own, and the known ways to its models
+  without the SDK present themselves as another program.

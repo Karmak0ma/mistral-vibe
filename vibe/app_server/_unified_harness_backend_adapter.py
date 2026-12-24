@@ -16190,7 +16190,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                         f"No extension has the command /{params.name}",
                     )
                 response = ExtensionCommandResponse(
-                    text=result.text, prompt=result.prompt
+                    text=result.text, prompt=result.prompt, then=result.then
                 )
             case "extensions/ui/read":
                 read_params = validate_params(ExtensionUiReadParams, raw_params)

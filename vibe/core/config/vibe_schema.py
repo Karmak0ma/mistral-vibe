@@ -23,6 +23,7 @@ from pydantic import (
     model_validator,
 )
 
+from vibe.core.accounts import is_account_model
 from vibe.core.agents.models import (
     BUILTIN_APPROVAL_POLICIES,
     REMOVED_BUILTIN_AGENTS,
@@ -1928,7 +1929,10 @@ class VibeConfigSchema(ConfigSchema):  # noqa: PLR0904 - the effective config re
         if DEFAULT_ACTIVE_MODEL_CONFIG.alias in available or not available:
             # If there are no available models, fallback to default
             return DEFAULT_ACTIVE_MODEL_CONFIG.alias
-        return next(iter(available))
+        # A model of an account from ``/login`` or a key in the shell can be costly,
+        # so it runs unasked only when there is nothing else.
+        others = (alias for alias in available if not is_account_model(alias))
+        return next(others, next(iter(available)))
 
     def _matches_allowed(
         self, model: ModelConfig, patterns: list[str] | None = None

@@ -211,6 +211,9 @@ class CommandResult:
     text: str = ""
     # Sent to the model as the user's next message.
     prompt: str | None = None
+    # What the terminal does next, for Vibe's own commands: ``reload``, ``login``,
+    # ``logout``, or ``key:<provider>`` to ask for that provider's key.
+    then: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

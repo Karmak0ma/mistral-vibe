@@ -4360,6 +4360,8 @@ class ExtensionCommandResponse(ProtocolModel):
     # A message for the model that the command stands for: the client sends it
     # as the user's next prompt.
     prompt: str | None = None
+    # What the client does next: `reload`, `login`, `logout` or `key:<provider>`.
+    then: str | None = None
 
 
 class ExtensionDialogView(ProtocolModel):

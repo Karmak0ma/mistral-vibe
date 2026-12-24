@@ -158,7 +158,7 @@ pub(super) fn rename_session(app: &mut App, client: &Arc<Client>, value: &str) {
     });
 }
 
-pub(super) fn reload_config(app: &mut App, client: &Arc<Client>) {
+pub(crate) fn reload_config(app: &mut App, client: &Arc<Client>) {
     let Some((session_id, tx)) = dispatch(app) else {
         return;
     };

@@ -42,6 +42,7 @@ from vibe.core.config import (
 )
 from vibe.core.config._self_hosted import crash_reports_allowed
 from vibe.core.config._user_config_only import SHARED_APP_SERVER_KEY
+from vibe.core.config.layers.accounts import AccountsLayer
 from vibe.core.config.layers.admin import ENFORCED_LAYERS, AdminConfigLayer
 from vibe.core.config.layers.agent_profile import AgentProfileLayer
 from vibe.core.config.layers.default import DefaultConfigLayer
@@ -86,6 +87,7 @@ _MODEL_SOURCES: tuple[tuple[str, ModelSource], ...] = (
     (UserConfigLayer.NAME, "local"),
     # Stands in for the user file when an embedding host supplies the config.
     (SuppliedUserConfigLayer.NAME, "local"),
+    (AccountsLayer.NAME, "local"),
     (DefaultConfigLayer.NAME, "local"),
 )
 

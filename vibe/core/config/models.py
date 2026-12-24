@@ -454,6 +454,11 @@ class ProviderConfig(BaseModel):
         return self.backend != Backend.MISTRAL and self.api_style == "bedrock-anthropic"
 
     @property
+    def uses_chatgpt(self) -> bool:
+        """Whether the user's "Sign in with ChatGPT" (``/login``) is the credential."""
+        return self.backend != Backend.MISTRAL and self.api_style == "openai-chatgpt"
+
+    @property
     def uses_credential_command(self) -> bool:
         """Whether this provider's credential comes from ``credential_command``.
 

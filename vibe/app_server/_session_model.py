@@ -6,6 +6,7 @@ from vibe.app_server._config_paths import ACTIVE_MODEL_PATH, model_thinking_path
 from vibe.app_server._config_write import config_write_ops_to_patches
 from vibe.app_server.protocol import ConfigWriteOpWire
 from vibe.core.config.layer import ConfigLayerError, RawConfig
+from vibe.core.config.layers.accounts import AccountsLayer
 from vibe.core.config.layers.admin import ENFORCED_LAYERS
 from vibe.core.config.layers.agent_profile import AgentProfileLayer
 from vibe.core.config.layers.default import DefaultConfigLayer
@@ -117,6 +118,7 @@ _LAYERS_OUTRANKING_THE_SESSION = frozenset({AgentProfileLayer.NAME, *ENFORCED_LA
 # chose a level for it.
 _DEFAULT_LEVEL_LAYERS = frozenset({
     DefaultConfigLayer.NAME,
+    AccountsLayer.NAME,
     ModelCatalogLayer.NAME,
     GrowthbookLayer.NAME,
 })

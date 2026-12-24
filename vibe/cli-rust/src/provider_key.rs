@@ -27,6 +27,8 @@ pub enum Then {
     /// Finish the `/model` pick the prompt interrupted, in the pick's scope,
     /// on the row picked: a config update may move the highlight meanwhile.
     Pick { scope: Scope, alias: String },
+    /// `/login`: load the provider's models.
+    Reload,
     /// Back to the chat after a failed turn; the user resends.
     #[default]
     Chat,
@@ -92,6 +94,12 @@ pub fn ask_for_mistral(app: &mut App) -> bool {
         "mistral".to_owned(),
         Then::Chat,
     )
+}
+
+/// Open the prompt for the account `/login` makes.
+pub fn ask_for_account(app: &mut App, provider: &str) {
+    let title = format!("API key for {provider}");
+    open_prompt(app, title, provider.to_owned(), Then::Reload);
 }
 
 fn open_prompt(app: &mut App, title: String, provider: String, then: Then) -> bool {
@@ -238,6 +246,7 @@ pub fn apply_event(app: &mut App, client: &Arc<Client>, event: Event) {
             crate::model_picker::pick(app, client, scope, alias);
         }
         Then::Pick { .. } => {}
+        Then::Reload => crate::commands::simple::reload_config(app, client),
         Then::Chat => {
             let id = crate::commands::submission::new_message_id();
             crate::transcript::local::add_status(&mut app.view.transcript, &id, SAVED_RESEND);
@@ -250,6 +259,7 @@ fn record(app: &App, name: &'static str, properties: Value) {
     let state = &app.provider_key;
     let trigger = match state.then {
         Then::Pick { .. } => "model_picker",
+        Then::Reload => "login",
         Then::Chat => "failed_turn",
     };
     let mut properties = crate::model_selection::with_base(properties);

@@ -1,0 +1,35 @@
+from __future__ import annotations
+
+import os
+
+from vibe.core.accounts import account_configuration
+from vibe.core.config.fingerprint import create_dict_fingerprint
+from vibe.core.config.layer import ConfigLayer, RawConfig
+from vibe.core.config.types import LayerConfigSnapshot
+from vibe.utils.session_environment import current_session_environment
+
+
+class AccountsLayer(ConfigLayer[RawConfig]):
+    """The providers and models of the accounts made with ``/login``.
+
+    Just above the built-in defaults, so the user's own ``[[models]]`` and
+    ``[[providers]]`` of the same name win. Read again at each reload.
+    """
+
+    NAME = "accounts"
+
+    def __init__(self) -> None:
+        super().__init__(name=self.NAME)
+
+    async def _check_trust(self) -> bool:
+        return True
+
+    async def _build_config_snapshot(self) -> LayerConfigSnapshot:
+        environment = current_session_environment()
+        data = account_configuration(
+            os.environ if environment is None else environment.vars
+        )
+        return LayerConfigSnapshot(data=data, fingerprint=create_dict_fingerprint(data))
+
+    async def _save_to_store(self, _next_config: RawConfig) -> str:
+        raise NotImplementedError("AccountsLayer is read-only")

@@ -189,7 +189,25 @@ def _bedrock_anthropic_adapter() -> APIAdapter:
     return BedrockAnthropicAdapter()
 
 
+def _claude_code_adapter() -> APIAdapter:
+    from mistralai_vibe_local_harness.vibe.adapters.generic._claude_code import (
+        ClaudeCodeAdapter,
+    )
+
+    return ClaudeCodeAdapter()
+
+
+def _openai_chatgpt_adapter() -> APIAdapter:
+    from mistralai_vibe_local_harness.vibe.adapters.generic._openai_chatgpt import (
+        OpenAIChatGPTAdapter,
+    )
+
+    return OpenAIChatGPTAdapter()
+
+
 _ADAPTERS: dict[str, Callable[[], APIAdapter]] = {
+    "openai-chatgpt": _openai_chatgpt_adapter,
+    "claude-code": _claude_code_adapter,
     "openai": OpenAIAdapter,
     "reasoning": ReasoningAdapter,
     "anthropic": _anthropic_adapter,
@@ -331,7 +349,8 @@ async def execute_generic_completion(
 
     async with _generic_http_client(
         config, credential, response_hooks=(correlation_hook(config), observe_response)
-    ) as client:
+    ) as http:
+        client = _request_client(http, provider, config)
 
         async def send() -> RustCompletionResult:
             return await call_with_retries(
@@ -400,6 +419,18 @@ class _StreamingHttpClient(Protocol):
     def stream(
         self, method: str, url: str, *, content: bytes, headers: dict[str, str]
     ) -> AbstractAsyncContextManager[httpx2.Response]: ...
+
+
+def _request_client(
+    http: _StreamingHttpClient, provider: ProviderView, config: LocalRuntimeAdapterConfig
+) -> _StreamingHttpClient:
+    if provider.api_style != "claude-code":
+        return http
+    from mistralai_vibe_local_harness.vibe.adapters.generic._claude_code import (
+        ClaudeCodeClient,
+    )
+
+    return ClaudeCodeClient(http, cwd=config.workspace.cwd, environ=config.base_env())
 
 
 def _generic_http_client(

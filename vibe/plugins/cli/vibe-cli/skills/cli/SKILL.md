@@ -565,8 +565,8 @@ A text run whose agent finishes without an answer says so on stderr.
   cached share, cost), live. Clicking the footer's usage gauge opens or closes
   it, and so does `u` in navigation mode; `Esc` or `q` closes it. Works while
   a turn runs.
-- `/login` - Sign in (or re-authenticate / switch account) with your Mistral account via in-app OIDC (browser or device code) without leaving Vibe; automatically reloads session connectors upon completion
-- `/logout` - Sign out of Mistral Vibe and clear stored credentials (OIDC tokens, stored Mistral API key, auth mechanism, and cached account info)
+- `/login [mistral|claude|chatgpt|anthropic|openai]` - Sign in to a model provider; without a name it asks which. `claude` uses the Claude plan of the installed Claude Code (`claude auth login` first), `chatgpt` a ChatGPT plan, the last two an API key or `!command` that prints it; their models then appear in `/model` as `claude-code/...`, `chatgpt/...`, `anthropic/...`, `openai/...`. `mistral`: sign in (or re-authenticate / switch account) with your Mistral account via in-app OIDC (browser or device code) without leaving Vibe; automatically reloads session connectors upon completion
+- `/logout [provider]` - Sign out of a model provider and take its models away. `mistral`: sign out of Mistral Vibe and clear stored credentials (OIDC tokens, stored Mistral API key, auth mechanism, and cached account info)
 - `/copy` - Copy the last agent message to the clipboard
 - `/find [query]` - Search messages, tool calls and outputs in the current
   conversation (incremental background indexing and exact normalized substring

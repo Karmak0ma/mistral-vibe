@@ -4888,7 +4888,7 @@ def build_unified_runtime_snapshot(
         active_approval_policy=selection.active_approval_policy,
         approval_policies=selection.approval_policies,
         skills=project_skill_summaries(skills),
-        extensions_active=extensions is not None and extensions.active,
+        extensions_active=extensions is not None and extensions.uses_terminal,
         extension_commands=[
             CommandView(
                 name=command.name,

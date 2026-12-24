@@ -419,7 +419,8 @@ def test_a_subagent_goes_without_some_extensions(
 
     host = ExtensionHost.installed(tmp_path)
 
-    assert [command.name for command in host.commands] == loaded
+    # ``/login`` and ``/logout`` are Vibe's own, and always there.
+    assert [command.name for command in host.commands] == [*loaded, "login", "logout"]
 
 
 async def _dialog(sessions: _Sessions) -> str:

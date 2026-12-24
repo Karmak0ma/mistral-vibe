@@ -40,6 +40,7 @@ from vibe.app_server.protocol import (
     SetupSubmitChoicesParams,
     SetupSubmitChoicesResponse,
 )
+from vibe.core.accounts import note_key_saved
 from vibe.core.config import (
     DEFAULT_ACTIVE_MODEL_CONFIG,
     DEFAULT_MISTRAL_BROWSER_AUTH_BASE_URL,
@@ -360,6 +361,8 @@ class SetupRequestHandler:
             persist_cli_auth_mechanism=is_cli,
         )
         response = _store_response(outcome)
+        if response.outcome == "completed":
+            note_key_saved(target_provider.name)
         if response.outcome == "completed" and exports_same_key(
             target_provider.api_key_env_var, params.api_key
         ):

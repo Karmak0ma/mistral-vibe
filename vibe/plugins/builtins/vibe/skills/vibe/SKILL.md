@@ -331,6 +331,12 @@ otel_redaction = "default"
 
 ### Providers
 
+Anthropic and OpenAI need no entry here: `/login` adds an account (a Claude plan through
+the installed Claude Code, a ChatGPT plan, or an API key), and with it the providers
+`claude-code`, `chatgpt`, `anthropic`, `openai` and their models. `$VIBE_HOME/accounts.json`
+holds the accounts; do not edit it or show its content. A `[[providers]]` or `[[models]]`
+entry of the same name or alias overrides single fields.
+
 ```toml
 [[providers]]
 name = "mistral"

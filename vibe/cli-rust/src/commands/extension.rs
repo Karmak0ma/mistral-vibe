@@ -35,6 +35,10 @@ pub struct Answer {
     /// What the command asks of the model, sent as the user's prompt.
     #[serde(default)]
     prompt: Option<String>,
+    /// What to do next: `reload`, `login`, `logout` or `key:<provider>`. Only the server's own
+    /// commands ask for it.
+    #[serde(default)]
+    then: Option<String>,
 }
 
 /// The commands in a `{runtime: {...}}` value; none from a server without extensions.
@@ -92,6 +96,14 @@ pub fn run(app: &App, client: &Arc<Client>, name: String, args: String) -> bool 
     })
 }
 
+/// Run `/login` or `/logout` on the server, which knows every provider; false from a server that
+/// does not have the command.
+pub fn run_account(app: &App, client: &Arc<Client>, name: &str, args: &str) -> bool {
+    let mut commands = app.extension_commands.iter();
+    commands.any(|command| command.name == name)
+        && run(app, client, name.to_owned(), args.to_owned())
+}
+
 pub fn apply(app: &mut App, client: &Arc<Client>, answer: Result<Answer, String>) {
     let transcript = &mut app.view.transcript;
     let answer = match answer {
@@ -108,5 +120,16 @@ pub fn apply(app: &mut App, client: &Arc<Client>, answer: Result<Answer, String>
     if let Some(prompt) = answer.prompt {
         crate::message_queue::enqueue_prompt(app, client, prompt);
         crate::message_queue::resume(app, client);
+    }
+    match answer.then.as_deref() {
+        Some("reload") => super::simple::reload_config(app, client),
+        Some("login") => super::login::run(app, client),
+        Some("logout") => super::logout::run(app, client),
+        Some(then) => {
+            if let Some(provider) = then.strip_prefix("key:") {
+                crate::provider_key::ask_for_account(app, provider);
+            }
+        }
+        None => {}
     }
 }

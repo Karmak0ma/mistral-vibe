@@ -21,7 +21,7 @@ const CHROME: u16 = 6;
 fn footer(app: &App) -> [Hint; 2] {
     let esc = match app.provider_key.then {
         Then::Pick { .. } => hints::BACK,
-        Then::Chat => hints::CANCEL,
+        Then::Chat | Then::Reload => hints::CANCEL,
     };
     [(key::ENTER, action::SAVE), esc]
 }

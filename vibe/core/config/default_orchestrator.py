@@ -14,6 +14,7 @@ from vibe.core.config.harness_files import (
     get_harness_files_manager,
 )
 from vibe.core.config.layer import ConfigLayer, RawConfig
+from vibe.core.config.layers.accounts import AccountsLayer
 from vibe.core.config.layers.admin import AdminConfigLayer
 from vibe.core.config.layers.agent_profile import AgentProfileLayer
 from vibe.core.config.layers.default import DefaultConfigLayer
@@ -78,6 +79,7 @@ async def build_default_orchestrator(
 
     layers = [
         DefaultConfigLayer(schema=VibeConfigSchema),
+        AccountsLayer(),
         # Filled at runtime from the cached or fetched model catalog.
         ModelCatalogLayer(),
         GrowthbookLayer(),

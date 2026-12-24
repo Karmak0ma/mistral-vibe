@@ -2480,3 +2480,41 @@ async def test_aws_bedrock_env_mid_turn_expired_token_403_surfaces_aws_message_a
     )
     assert acp_error.code == UNAUTHENTICATED
     assert str(acp_error) == event.error.message
+
+
+@pytest.mark.asyncio
+async def test_a_refused_chatgpt_token_is_replaced_before_the_next_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """*Prepare*: A ChatGPT subscription whose token OpenAI refuses early.
+    *Do*: Report the refusal, then resolve again; then refuse with no new token.
+    *Assert*: The next request has the new token, and without one the user is asked
+      to sign in.
+    """
+    from vibe.core.accounts import chatgpt
+
+    held = ["first"]
+    renewed = ["second"]
+
+    def access_token(*, refused: str | None = None) -> str:
+        if refused == held[0]:
+            if not renewed:
+                raise chatgpt.ChatGPTError(chatgpt.SIGN_IN_AGAIN)
+            held[0] = renewed.pop()
+        return held[0]
+
+    monkeypatch.setattr(chatgpt, "access_token", access_token)
+    provider = _provider("chatgpt", api_key_env_var="", api_style="openai-chatgpt")
+    service = ProviderCredentialService(_orchestrator(_config(provider)))
+
+    first = await service.resolve()
+    assert isinstance(first, ProviderCredentialSnapshot)
+    await service.reject(observed_revision=first.revision, reason="http_unauthorized")
+    second = await service.resolve()
+    assert isinstance(second, ProviderCredentialSnapshot)
+    await service.reject(observed_revision=second.revision, reason="http_unauthorized")
+    last = await service.resolve()
+
+    assert (first.token, second.token) == ("first", "second")
+    assert isinstance(last, ProviderAuthRequired)
+    assert "/login chatgpt" in (last.message or "")

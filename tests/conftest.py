@@ -138,6 +138,17 @@ def _no_generated_titles(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_models_for_the_mock_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The keys every test has would add their providers' models to each config.
+    from vibe.core.accounts import account_configuration
+    from vibe.core.config.layers import accounts
+
+    monkeypatch.setattr(
+        accounts, "account_configuration", lambda _environ: account_configuration({})
+    )
+
+
+@pytest.fixture(autouse=True)
 def _reset_windows_shell_cache() -> None:
     # resolve_windows_shell is cached per PATH; tests vary sys.platform, env,
     # and shutil.which between cases, so clear it before each test.

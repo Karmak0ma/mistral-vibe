@@ -51,6 +51,7 @@ from weakref import WeakMethod
 
 from pydantic import ValidationError
 
+from vibe.app_server._account_commands import NAME as ACCOUNTS, account_commands
 from vibe.app_server._extension_ui import RUN, ExtensionDisplay, ExtensionUI, Run
 from vibe.app_server._tool_calls import (
     ToolCall,
@@ -219,7 +220,7 @@ class ExtensionHost:
     def installed(cls, home: Path) -> ExtensionHost:
         """The host of the extensions in ``home``, the user's Vibe folder."""
         if os.environ.get(_OFF_VARIABLE) or not (home / "extensions").is_dir():
-            return cls()
+            return cls([account_commands()])
         loaded, settings, issues = _installed(home, {})
         host = cls(loaded, home=home)
         host.settings = settings
@@ -276,8 +277,13 @@ class ExtensionHost:
 
     @property
     def active(self) -> bool:
-        """Whether there are extensions, or a reload can bring some."""
-        return self._home is not None or bool(self._extensions)
+        """Whether the user has extensions, or a reload can bring some."""
+        return self._home is not None or bool(self._extensions.keys() - {ACCOUNTS})
+
+    @property
+    def uses_terminal(self) -> bool:
+        """Whether a terminal has to show dialogs: Vibe's own commands have some."""
+        return bool(self._extensions) or self.active
 
     def serve(self, lookup: ExtensionSessionLookup) -> None:
         """Serve the sessions ``lookup`` knows too.
@@ -399,7 +405,7 @@ class ExtensionHost:
             except _FAULTS as error:
                 result = CommandResult(text=str(error))
             text = "\n".join(filter(None, [*notices, result.text]))
-            return CommandResult(text=text, prompt=result.prompt)
+            return replace(result, text=text)
         return None
 
     def projections(self, session_id: str) -> list[tuple[str, ContextProjection]]:
@@ -411,7 +417,12 @@ class ExtensionHost:
 
             return project
 
-        return [(name, of(api)) for name, api in self._extensions.items()]
+        return [
+            (name, of(api))
+            for name, api in self._extensions.items()
+            # It has commands only: nothing to say at a model call.
+            if name != ACCOUNTS
+        ]
 
     async def _project(
         self, api: ExtensionAPI, request: ContextProjectionRequest
@@ -880,7 +891,8 @@ def _installed(
     loaded, more = load_extensions(
         home / "extensions", home / "extension-data", disabled=disabled, earlier=earlier
     )
-    return loaded, settings, [*problems, *more]
+    # Last: ``/login`` of an extension by the user goes before Vibe's.
+    return [*loaded, account_commands()], settings, [*problems, *more]
 
 
 def _settings(config: Path) -> tuple[ExtensionsConfig, list[ConfigIssue]]:
@@ -925,6 +937,10 @@ def load_extensions(
     shortcuts: set[str] = set()
     for path in sorted(folder.iterdir()):
         name = path.stem
+        if name == ACCOUNTS:
+            message = f"{name} is the name of a part of Vibe; give it another one"
+            problems.append(ConfigIssue(file=str(path), message=message))
+            continue
         if path.name.startswith(("_", ".")) or name in disabled:
             continue
         source = path / "__init__.py" if path.is_dir() else path
