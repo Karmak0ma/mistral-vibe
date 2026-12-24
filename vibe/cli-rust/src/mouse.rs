@@ -102,6 +102,9 @@ pub enum MouseTarget {
     BottomBar,
     Rail,
     TodoSidebar,
+    /// The panels of extensions: a click runs the command of a row.
+    ExtensionPanels,
+    ExtensionScreen,
     Onboarding,
     OnboardingThemeList,
     OnboardingTenantList,
@@ -378,8 +381,10 @@ fn handle_wheel(app: &mut App, event: MouseEvent) -> bool {
         selection::clear_region(app, selection::RegionId::BottomApp);
     }
     match target {
-        // Debug console needs the client; onboarding tenant picker lives outside App.
-        MouseTarget::DebugConsole | MouseTarget::OnboardingTenantList => return false,
+        // Debug console and an extension's screen need the client; onboarding tenant picker lives outside App.
+        MouseTarget::DebugConsole
+        | MouseTarget::ExtensionScreen
+        | MouseTarget::OnboardingTenantList => return false,
         MouseTarget::Transcript | MouseTarget::JumpToBottom | MouseTarget::StickyPrompt => {
             scroll_chat(app, up, MOUSE_SCROLL_STEP)
         }
@@ -438,6 +443,14 @@ fn handle_wheel(app: &mut App, event: MouseEvent) -> bool {
         MouseTarget::Trust => crate::trust_folders::wheel(app, up),
         MouseTarget::TodoSidebar => {
             let scroll = &mut app.todo_sidebar.scroll;
+            *scroll = if up {
+                scroll.saturating_sub(MOUSE_SCROLL_STEP as usize)
+            } else {
+                scroll.saturating_add(MOUSE_SCROLL_STEP as usize)
+            };
+        }
+        MouseTarget::ExtensionPanels => {
+            let scroll = &mut app.extension_ui.panel_scroll;
             *scroll = if up {
                 scroll.saturating_sub(MOUSE_SCROLL_STEP as usize)
             } else {

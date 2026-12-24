@@ -23,17 +23,30 @@ from vibe.app_server._extension_host import (
     ExtensionSessionFacts,
     load_extensions,
 )
-from vibe.app_server._extension_ui import ExtensionScreen
+from vibe.app_server._extension_ui import ExtensionDisplay
 from vibe.app_server._tool_calls import ToolCall, ToolFailed, ToolSucceeded
-from vibe.app_server.protocol import ExtensionUiState
+from vibe.app_server.protocol import (
+    ExtensionLineView,
+    ExtensionMeterView,
+    ExtensionUiInputParams,
+    ExtensionUiState,
+)
 from vibe.extensions import (
+    Click,
     Command,
     CommandResult,
     ContextEvent,
     EditMessages,
     ExtensionAPI,
     FolderTrust,
+    Key,
+    Line,
+    Meter,
+    Resize,
+    ScreenEvent,
     SessionContext,
+    Span,
+    Tick,
     Tool,
     ToolCallEvent,
     ToolInvocation,
@@ -68,7 +81,7 @@ class _Sessions:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.sent: list[ExtensionUiState] = []
-        self.screen = ExtensionScreen(lambda: "one", self._notify)
+        self.display = ExtensionDisplay(lambda: "one", self._notify)
 
     async def _notify(self, state: ExtensionUiState) -> None:
         self.sent.append(state)
@@ -80,7 +93,7 @@ class _Sessions:
             cwd=self.root,
             root_session_id=session_id,
             control=_Control(),
-            screen=self.screen.on_this_loop(),
+            display=self.display.on_this_loop(),
         )
 
 
@@ -401,7 +414,7 @@ def test_a_subagent_goes_without_some_extensions(
 async def _dialog(sessions: _Sessions) -> str:
     """The ID of the one open dialog, once there is one."""
     async with asyncio.timeout(10):
-        while not (dialogs := sessions.screen.read().dialogs):
+        while not (dialogs := sessions.display.read().dialogs):
             await asyncio.sleep(0.01)
     [dialog] = dialogs
     return dialog.id
@@ -431,18 +444,18 @@ async def test_the_time_limit_rests_while_the_user_is_asked(
 
     # No client that shows it: answered as by Esc, and nobody waits.
     unseen = await host.run_command("one", "plain", "")
-    sessions.screen.read()
+    sessions.display.read()
     running = asyncio.ensure_future(host.run_command("one", "plain", ""))
     first = await _dialog(sessions)
     await asyncio.sleep(1)
-    sessions.screen.answer(first, "b")
+    sessions.display.answer(first, "b")
     while (second := await _dialog(sessions)) == first:
         await asyncio.sleep(0.01)
-    sessions.screen.answer(second, "Yes")
+    sessions.display.answer(second, "Yes")
     answered = await running
     # The limit goes on after the answer.
     running = asyncio.ensure_future(host.run_command("one", "slow", ""))
-    sessions.screen.answer(await _dialog(sessions), "text")
+    sessions.display.answer(await _dialog(sessions), "text")
     late = await asyncio.wait_for(running, 5)
 
     assert unseen == CommandResult("None False")
@@ -478,7 +491,7 @@ async def test_what_an_extension_shows_goes_with_the_code_that_showed_it(
     for tool in (ask, ask_later, told):
         api.register_tool(Tool(tool.__name__, "", {}, tool))
     sessions = _Sessions(tmp_path)
-    sessions.screen.read()
+    sessions.display.read()
     host = ExtensionHost([api])
     host.serve(sessions.facts)
     run = host.tool_runner("one")
@@ -486,26 +499,144 @@ async def test_what_an_extension_shows_goes_with_the_code_that_showed_it(
     # The user interrupts the turn: a thread that waits for the answer goes on.
     asking = asyncio.ensure_future(run(_call("asks__ask")))
     await _dialog(sessions)
-    status = sessions.screen.read().status
+    status = sessions.display.read().status
     asking.cancel()
     await asyncio.gather(asking, return_exceptions=True)
     freed = await asyncio.to_thread(released.wait, 10)
-    interrupted = sessions.screen.read().dialogs
+    interrupted = sessions.display.read().dialogs
 
     # A task outlives the call that started it, and so does its question.
     await run(_call("asks__ask_later"))
-    sessions.screen.answer(await _dialog(sessions), "Yes")
+    sessions.display.answer(await _dialog(sessions), "Yes")
     later = await run(_call("asks__told"))
 
     await run(_call("asks__ask_later"))
     await _dialog(sessions)
     await host.end_session("one")
-    ended = sessions.screen.read()
+    ended = sessions.display.read()
 
     assert status == ["asking[31m you"]
     assert freed and interrupted == []
     assert later == ToolSucceeded(text="True")
     assert (ended.status, ended.dialogs) == ([], [])
+
+
+def _on(sessions: _Sessions, kind: str, **facts: object) -> None:
+    """The user does something on the screen on top."""
+    screen = sessions.display.read().screen
+    assert screen is not None
+    event = {"kind": kind, "screen_id": screen.id, **facts}
+    params = ExtensionUiInputParams.model_validate({
+        "session_id": "one",
+        "events": [event],
+    })
+    sessions.display.input(params.events)
+
+
+async def _shown(sessions: _Sessions, title: str) -> list[object]:
+    """The rows of the screen ``title``, once it is on top and has some."""
+    async with asyncio.timeout(10):
+        while True:
+            screen = sessions.display.read().screen
+            if screen is not None and screen.title == title and screen.rows:
+                return list(screen.rows)
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_a_screen_reads_events_in_order_and_ends_with_its_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("vibe.app_server._extension_host._COMMAND_TIMEOUT_S", 0.5)
+    api = ExtensionAPI("shows", tmp_path)
+
+    def plain(args: str, session: SessionContext) -> CommandResult:
+        seen: list[ScreenEvent] = []
+        with session.ui.screen("Plain", tick=0.05) as screen:
+            for event in screen:
+                if event == Key("escape"):
+                    break
+                if not isinstance(event, Tick):
+                    seen.append(event)
+                screen.show([Line("row", right=str(len(seen)))] * 100)
+        return CommandResult(str(seen))
+
+    async def waits(args: str, session: SessionContext) -> CommandResult:
+        screen = session.ui.screen("Async", tick=0.05)
+        async for event in screen:
+            session.state["ticks"] = session.state.get("ticks", 0) + 1
+            screen.show([str(event)])
+        return CommandResult("closed")
+
+    api.register_command(Command("plain", "", plain))
+    api.register_command(Command("waits", "", waits))
+    sessions = _Sessions(tmp_path)
+    host = ExtensionHost([api])
+    host.serve(sessions.facts)
+
+    # Nobody can see it: the loop does not run.
+    unseen = await host.run_command("one", "waits", "")
+
+    sessions.display.read()
+    below = asyncio.ensure_future(host.run_command("one", "plain", ""))
+    async with asyncio.timeout(10):
+        while sessions.display.read().screen is None:
+            await asyncio.sleep(0.01)
+    _on(sessions, "resize", width=80, height=3)
+    _on(sessions, "key", name="a", text="a")
+    _on(sessions, "click", row=1, column=2)
+    # Longer than a command has, and on top of it another screen.
+    await asyncio.sleep(0.6)
+    rows = await _shown(sessions, "Plain")
+    above = asyncio.ensure_future(host.run_command("one", "waits", ""))
+    await _shown(sessions, "Async")
+    _on(sessions, "close")
+    closed = await asyncio.wait_for(above, 5)
+    _on(sessions, "key", name="escape")
+    ended = await asyncio.wait_for(below, 5)
+
+    # The user stops what opened it.
+    stopped = asyncio.ensure_future(host.run_command("one", "waits", ""))
+    await _shown(sessions, "Async")
+    stopped.cancel()
+    await asyncio.gather(stopped, return_exceptions=True)
+
+    assert unseen == closed == CommandResult("closed")
+    assert len(rows) == 3, "what does not fit is not sent"
+    assert ended == CommandResult(str([Resize(80, 3), Key("a", "a"), Click(1, 2)]))
+    assert sessions.display.read().screen is None
+
+
+@pytest.mark.asyncio
+async def test_a_panel_is_checked_where_it_is_set_and_ends_with_the_session(
+    tmp_path: Path,
+) -> None:
+    api = ExtensionAPI("side", tmp_path)
+
+    def show(args: str, session: SessionContext) -> CommandResult:
+        with pytest.raises(ValueError, match="no style 'loud'"):
+            session.ui.set_panel([Line(Span("x", "loud"))])
+        session.ui.set_panel([
+            Line(["2 ", Span("of\x1b[2J 3\n", "bold #ffcc00")], command="open 1"),
+            Meter(7),
+        ])
+        return CommandResult()
+
+    api.register_command(Command("show", "", show))
+    sessions = _Sessions(tmp_path)
+    host = ExtensionHost([api])
+    host.serve(sessions.facts)
+
+    await host.run_command("one", "show", "")
+    [panel] = sessions.display.read().panels
+    await host.end_session("one")
+
+    assert (panel.title, len(panel.rows)) == ("side", 2)
+    line, meter = panel.rows
+    assert isinstance(line, ExtensionLineView) and isinstance(meter, ExtensionMeterView)
+    assert [span.text for span in line.left] == ["2 ", "of[2J 3 "]
+    assert (line.command, meter.fraction) == ("open 1", 1)
+    assert sessions.display.read().panels == []
 
 
 def test_a_shortcut_must_be_a_key_no_other_extension_has(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-"""The dialogs and status texts of Python extensions, for the client to show.
+"""What Python extensions show in the terminal, for the client to draw.
 
 ``vibe.extensions.SessionUI`` is what an extension sees of this. The client gets the
 whole state after each change and compares it with what it shows. It reads the state
@@ -12,22 +12,31 @@ in the history, and an extension also asks when no turn runs.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Final
 from uuid import uuid4
 
-from vibe.app_server.protocol import ExtensionDialogView, ExtensionUiState
-from vibe.extensions import Dialog
+from vibe.app_server._extension_screens import OpenScreen, clean, row_views
+from vibe.app_server.protocol import (
+    ExtensionDialogView,
+    ExtensionPanelView,
+    ExtensionScreenEvent,
+    ExtensionUiState,
+)
+from vibe.extensions import Dialog, Row
 
 _YES: Final = "Yes"
 _NO: Final = "No"
+# More than anybody scrolls through beside the conversation.
+_MAX_PANEL_ROWS: Final = 500
 
 
 class Run:
-    """One call of an extension's function. Its time limit rests while the user is asked.
+    """One call of an extension's function. Its time limit rests while a dialog or a
+    screen that it opened waits for the user.
 
     Without that a handler would have 15 seconds for the user to read and decide.
     """
@@ -35,14 +44,14 @@ class Run:
     def __init__(self, limit: asyncio.Timeout) -> None:
         self._limit = limit
         self._left: float | None = None
-        self._open: list[_Open] = []
+        self._open: list[_Open | OpenScreen] = []
         self._over = False
 
     @property
     def over(self) -> bool:
         return self._over or self._limit.expired()
 
-    def asks(self, dialog: _Open) -> None:
+    def asks(self, dialog: _Open | OpenScreen) -> None:
         if not self._open:
             when = self._limit.when()
             now = asyncio.get_running_loop().time()
@@ -50,17 +59,17 @@ class Run:
             self._limit.reschedule(None)
         self._open.append(dialog)
 
-    def answered(self, dialog: _Open) -> None:
+    def answered(self, dialog: _Open | OpenScreen) -> None:
         self._open.remove(dialog)
         if not self._open and self._left is not None and not self.over:
             now = asyncio.get_running_loop().time()
             self._limit.reschedule(now + self._left)
 
     def end(self) -> None:
-        """Nobody waits for the answers any more: take the questions away."""
+        """Nobody waits for the user any more: take the questions away."""
         self._over = True
         for dialog in list(self._open):
-            dialog.answer(None)
+            dialog.end()
 
 
 RUN: Final[ContextVar[Run | None]] = ContextVar("extension_run", default=None)
@@ -73,23 +82,29 @@ class _Open:
     answer: Callable[[str | None], None]
     run: Run | None
 
+    def end(self) -> None:
+        self.answer(None)
+
 
 class ExtensionUI:
     """The ``SessionUI`` of one extension in one session."""
 
-    def __init__(self, screen: ExtensionScreen, extension: str, *, main: bool) -> None:
-        self._screen = screen
+    def __init__(
+        self, display: ExtensionDisplay, extension: str, *, main: bool
+    ) -> None:
+        self._display = display
         self._main = main
         self._closed = False
         self.extension = extension
         self.status: str | None = None
+        self.panel: ExtensionPanelView | None = None
         self.dialogs: dict[str, _Open] = {}
 
     # What the extension calls, from any thread.
 
     @property
     def available(self) -> bool:
-        return self._screen.shown and not self._closed
+        return self._display.shown and not self._closed
 
     def select(
         self, title: str, options: Sequence[str], *, detail: str = ""
@@ -105,10 +120,23 @@ class ExtensionUI:
         return self._ask(title, detail, None, lambda answer: answer)
 
     def set_status(self, text: str | None) -> None:
-        # One line of plain text: control characters would act on the terminal.
-        words = " ".join((text or "").split())
-        status = "".join(filter(str.isprintable, words)) or None
-        self._screen.call(self._set_status, status)
+        status = " ".join(clean(text or "").split()) or None
+        self._display.call(self._set_status, status)
+
+    def set_panel(self, rows: Iterable[Row] | None, *, title: str = "") -> None:
+        views = [] if rows is None else row_views(rows, _MAX_PANEL_ROWS)
+        panel = None
+        if views:
+            name = clean(title).strip() or self.extension
+            panel = ExtensionPanelView(extension=self.extension, title=name, rows=views)
+        self._display.call(self._set_panel, panel)
+
+    def screen(self, title: str, *, tick: float | None = None) -> OpenScreen:
+        if not title.strip():
+            raise ValueError("a screen needs a title")
+        screen = OpenScreen(self.extension, clean(title), tick, self._display)
+        self._display.call(self._open_screen, screen, RUN.get())
+        return screen
 
     def _ask[T](
         self,
@@ -132,7 +160,7 @@ class ExtensionUI:
             detail=detail,
             options=options,
         )
-        self._screen.call(self._open, _Open(view, answer, RUN.get()), answered)
+        self._display.call(self._open, _Open(view, answer, RUN.get()), answered)
         return Dialog(answered)
 
     # On the event loop.
@@ -148,30 +176,43 @@ class ExtensionUI:
             dialog.run.asks(dialog)
         # Also when the task that awaits it is cancelled.
         answered.add_done_callback(lambda _: self._gone(dialog))
-        self._screen.changed()
+        self._display.changed()
 
     def _gone(self, dialog: _Open) -> None:
         del self.dialogs[dialog.view.id]
         if dialog.run is not None:
             dialog.run.answered(dialog)
-        self._screen.changed()
+        self._display.changed()
 
     def _set_status(self, status: str | None) -> None:
         if self._closed or not self._main or status == self.status:
             return
         self.status = status
-        self._screen.changed()
+        self._display.changed()
+
+    def _set_panel(self, panel: ExtensionPanelView | None) -> None:
+        if self._closed or not self._main or panel == self.panel:
+            return
+        self.panel = panel
+        self._display.changed()
+
+    def _open_screen(self, screen: OpenScreen, run: Run | None) -> None:
+        if not self.available:
+            return screen.end()
+        self._display.open(self, screen, run)
 
     def close(self) -> None:
         """The extension is gone from the session, and what it shows with it."""
         self._closed = True
         self.status = None
+        self.panel = None
+        self._display.end_screens(self)
         for dialog in list(self.dialogs.values()):
             dialog.answer(None)
-        self._screen.drop(self)
+        self._display.drop(self)
 
 
-class ExtensionScreen:
+class ExtensionDisplay:
     """What the extensions show in one main session, its subagents included."""
 
     def __init__(
@@ -184,12 +225,14 @@ class ExtensionScreen:
         self._notify = notify
         self._loop: asyncio.AbstractEventLoop | None = None
         self._uis: list[ExtensionUI] = []
+        # The last one is on top.
+        self._screens: dict[OpenScreen, ExtensionUI] = {}
         # Whether a client has read the state, which only one that shows it does.
         self.shown = False
         self._unsent = False
         self._sending: asyncio.Task[None] | None = None
 
-    def on_this_loop(self) -> ExtensionScreen:
+    def on_this_loop(self) -> ExtensionDisplay:
         self._loop = asyncio.get_running_loop()
         return self
 
@@ -207,6 +250,34 @@ class ExtensionScreen:
             if dialog := ui.dialogs.get(dialog_id):
                 return dialog.answer(answer)
         # It closed while the answer was on its way, and nobody needs it.
+
+    def input(self, events: Sequence[ExtensionScreenEvent]) -> None:
+        """Hand what the user did to the screens it was done on."""
+        for event in events:
+            # One that is gone closed while the event was on its way.
+            for screen in [s for s in self._screens if s.id == event.screen_id]:
+                screen.take(event)
+
+    def open(self, ui: ExtensionUI, screen: OpenScreen, run: Run | None) -> None:
+        # As for a dialog: a task that outlived its call shows the screen for itself.
+        if run is not None and run.over:
+            run = None
+        if run is not None:
+            run.asks(screen)
+
+        def gone() -> None:
+            del self._screens[screen]
+            if run is not None:
+                run.answered(screen)
+            self.changed()
+
+        self._screens[screen] = ui
+        screen.opened(gone)
+        self.changed()
+
+    def end_screens(self, ui: ExtensionUI) -> None:
+        for screen in [s for s, owner in self._screens.items() if owner is ui]:
+            screen.end()
 
     def call[*Args](self, function: Callable[[*Args], None], *args: *Args) -> None:
         if self._loop is None:
@@ -238,7 +309,9 @@ class ExtensionScreen:
             session_id=self._session_id(),
             status=[ui.status for ui in uis if ui.status is not None],
             dialogs=[dialog.view for ui in uis for dialog in ui.dialogs.values()],
+            panels=[ui.panel for ui in uis if ui.panel is not None],
+            screen=next((each.view() for each in reversed(self._screens)), None),
         )
 
 
-__all__ = ["RUN", "ExtensionScreen", "ExtensionUI", "Run"]
+__all__ = ["RUN", "ExtensionDisplay", "ExtensionUI", "Run"]

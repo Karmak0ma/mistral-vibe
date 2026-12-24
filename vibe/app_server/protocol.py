@@ -173,6 +173,7 @@ SERVER_METHODS: tuple[str, ...] = (
     "events/read",
     "extensions/command",
     "extensions/ui/answer",
+    "extensions/ui/input",
     "extensions/ui/read",
     "feedback/record",
     "feedback/shouldShow",
@@ -4373,6 +4374,53 @@ class ExtensionDialogView(ProtocolModel):
     options: list[str] | None = None
 
 
+class ExtensionSpanView(ProtocolModel):
+    text: str
+    # Words and a color, as ``vibe.extensions.Span`` has them.
+    style: str = ""
+
+
+class ExtensionLineView(ProtocolModel):
+    kind: Literal["line"] = "line"
+    left: list[ExtensionSpanView]
+    # Stays whole when the row is too narrow for both.
+    right: list[ExtensionSpanView] = Field(default_factory=list)
+    selected: bool = False
+    # In a panel: the slash command a click runs, without the slash.
+    command: str | None = None
+
+
+class ExtensionMeterView(ProtocolModel):
+    """A bar over the whole width."""
+
+    kind: Literal["meter"] = "meter"
+    # 0 to 1.
+    fraction: float
+    style: str = ""
+
+
+ExtensionRowView = Annotated[
+    ExtensionLineView | ExtensionMeterView, Field(discriminator="kind")
+]
+
+
+class ExtensionPanelView(ProtocolModel):
+    """What an extension keeps beside the conversation."""
+
+    extension: str
+    title: str
+    rows: list[ExtensionRowView]
+
+
+class ExtensionScreenView(ProtocolModel):
+    """What an extension shows in the place of the conversation."""
+
+    id: str
+    extension: str
+    title: str
+    rows: list[ExtensionRowView]
+
+
 class ExtensionUiState(ProtocolModel):
     """All that extensions show in a session, as ``extensions/ui/updated`` sends it
     after each change and ``extensions/ui/read`` answers it.
@@ -4381,6 +4429,9 @@ class ExtensionUiState(ProtocolModel):
     session_id: str
     status: list[str]
     dialogs: list[ExtensionDialogView]
+    panels: list[ExtensionPanelView]
+    # The one on top, when several are open.
+    screen: ExtensionScreenView | None
 
 
 class ExtensionUiReadParams(ProtocolModel):
@@ -4394,6 +4445,52 @@ class ExtensionUiAnswerParams(ProtocolModel):
     dialog_id: str
     # None when the user closed the dialog.
     answer: str | None = None
+
+
+class ExtensionScreenKey(ProtocolModel):
+    kind: Literal["key"]
+    screen_id: str
+    # As ``vibe.extensions.Key`` has it; ``paste`` with the pasted text.
+    name: str
+    text: str = ""
+
+
+class ExtensionScreenClick(ProtocolModel):
+    kind: Literal["click"]
+    screen_id: str
+    row: int
+    column: int
+
+
+class ExtensionScreenResize(ProtocolModel):
+    """The room for rows. Sent when a screen appears, and when it changes."""
+
+    kind: Literal["resize"]
+    screen_id: str
+    width: int
+    height: int
+
+
+class ExtensionScreenClose(ProtocolModel):
+    kind: Literal["close"]
+    screen_id: str
+
+
+ExtensionScreenEvent = (
+    ExtensionScreenKey
+    | ExtensionScreenClick
+    | ExtensionScreenResize
+    | ExtensionScreenClose
+)
+
+
+class ExtensionUiInputParams(ProtocolModel):
+    """What the user did on screens, in order: the client sends the next events when
+    these are answered.
+    """
+
+    session_id: str
+    events: list[Annotated[ExtensionScreenEvent, Field(discriminator="kind")]]
 
 
 class GoalGetParams(ProtocolModel):

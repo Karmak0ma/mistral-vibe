@@ -331,6 +331,7 @@ pub(crate) fn dispatch_key(
         Focus::LogLevelPicker => input::handle_log_level_key(app, client, key),
         Focus::ThinkingPicker => input::handle_thinking_key(app, client, key),
         Focus::ModePicker => crate::mode_picker::handle_key(app, client, key),
+        Focus::ExtensionScreen => crate::extension_ui::screen::handle_key(app, client, &key),
         Focus::Loops => crate::loops::handle_key(app, client, key),
         Focus::Goal => crate::goal::handle_key(app, client, key),
         Focus::RailWindow => crate::rail::handle_window_key(app, client, key),

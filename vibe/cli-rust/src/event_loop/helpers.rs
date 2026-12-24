@@ -199,6 +199,7 @@ pub(super) fn redraw_frame(
     step_scroll(app, replaying);
     let notice = app.overlays.notice.as_ref().map(|notice| notice.until);
     draw_synchronized(terminal, app)?;
+    crate::extension_ui::screen::tell_size(app, client);
     // A paint-time copy can post its notice after the notice row painted: show it next frame.
     let posted = app
         .overlays

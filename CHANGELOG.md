@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Python extensions: a module in `~/.vibe/extensions` can edit what the model is sent, take part in tool calls, add tools and slash commands, save state that follows a rewind and a fork, send the agent messages or interrupt it, and ask the user, show a status and bind keys. `/reload` loads changed ones. `docs/extensions.md` has the contract
+- Python extensions: a module in `~/.vibe/extensions` can edit what the model is sent, take part in tool calls, add tools and slash commands, save state that follows a rewind and a fork, send the agent messages or interrupt it, ask the user, show a status and a panel, open full-screen views and bind keys. `/reload` loads changed ones. `docs/extensions.md` has the contract
 
 ## [3.2.8] - 2026-12-22
 

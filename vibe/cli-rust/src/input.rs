@@ -163,7 +163,10 @@ pub fn handle_priority_key(app: &mut App, client: &Arc<Client>, key: KeyEvent) -
     }
     // Full-screen pages cover the conversation and use Shift+↑↓ themselves.
     if key.modifiers.contains(KeyModifiers::SHIFT)
-        && !matches!(app.focus(), Focus::SessionsPage | Focus::Config)
+        && !matches!(
+            app.focus(),
+            Focus::SessionsPage | Focus::Config | Focus::ExtensionScreen
+        )
     {
         match key.code {
             KeyCode::Up => scroll_chat(app, true, KEY_SCROLL_STEP),

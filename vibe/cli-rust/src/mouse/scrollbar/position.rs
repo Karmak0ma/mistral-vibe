@@ -99,6 +99,8 @@ pub(super) fn apply(app: &mut App, target: MouseTarget, position: usize, max: us
         | MouseTarget::BottomBar
         | MouseTarget::Rail
         | MouseTarget::TodoSidebar
+        | MouseTarget::ExtensionPanels
+        | MouseTarget::ExtensionScreen
         | MouseTarget::Onboarding
         | MouseTarget::OnboardingThemeList
         | MouseTarget::OnboardingTenantList

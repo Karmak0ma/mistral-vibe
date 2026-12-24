@@ -34,6 +34,7 @@ pub enum Focus {
     LogLevelPicker,
     ThinkingPicker,
     ModePicker,
+    ExtensionScreen,
     Loops,
     Goal,
     RailWindow,
@@ -86,6 +87,7 @@ impl App {
             (self.log_level_picker.open, Focus::LogLevelPicker),
             (self.thinking_picker.open, Focus::ThinkingPicker),
             (self.mode_picker.open, Focus::ModePicker),
+            (self.extension_ui.screen.is_some(), Focus::ExtensionScreen),
             (self.rail.focused && self.rail.letters, Focus::Rail),
             (self.loops.open, Focus::Loops),
             (self.goal.panel.is_some(), Focus::Goal),
@@ -114,7 +116,7 @@ pub fn tab_navigates(app: &App) -> bool {
     match app.focus() {
         // The form's fields, else the rail windows the loop list is one of.
         Focus::Loops => app.loops.form.is_some() || crate::rail::loop_list(app),
-        Focus::Goal | Focus::ProxySetup => true,
+        Focus::Goal | Focus::ProxySetup | Focus::ExtensionScreen => true,
         Focus::OidcMigration if app.oidc_migration.mode.is_forced() => true,
         Focus::Question => crate::question_app::has_tabs(app),
         Focus::OrgPicker => app.org_picker.tab_navigates(),

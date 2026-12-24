@@ -31,6 +31,7 @@ pub fn route(app: &mut App, client: &Arc<Client>, text: String) {
                 crate::tasks_panel::paste(app, &text);
             }
         }
+        Focus::ExtensionScreen => crate::extension_ui::screen::paste(app, client, &text),
         Focus::Loops => crate::loops::paste(app, &text),
         Focus::Goal => crate::goal::paste(app, &text),
         Focus::Question => crate::question_input::handle_paste(app, text),

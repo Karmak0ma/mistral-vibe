@@ -125,6 +125,10 @@ fn target(app: &mut App, at: (u16, u16)) -> Option<Hover> {
         MouseTarget::BottomBar => return bottom_bar(app, at),
         MouseTarget::ReleaseNotes => return release_notes(app, at),
         MouseTarget::DebugConsole => return debug_console(app, at),
+        MouseTarget::ExtensionPanels => {
+            let (row, _) = crate::extension_ui::panel_click(app, at)?;
+            return hover(Look::Tint, vec![*row]);
+        }
         // The wizard's state lives outside `App`: it publishes its click targets and paints their hover.
         MouseTarget::OnboardingThemeList
         | MouseTarget::OnboardingTenantList

@@ -168,7 +168,7 @@ The model reads the text as it is. Say in it where it comes from.
 `vibe.replaces_subagents = True` turns Vibe's own subagents off while the extension is
 loaded. It is for an extension that brings its own.
 
-## Asking the user, and the status line
+## The terminal: dialogs, status line, panels and screens
 
 `session.ui` works from the same places as the parts above, also in Vibe's own subagents.
 
@@ -178,7 +178,9 @@ loaded. It is for an extension that brings its own.
 | `confirm(title, detail="")` | `True` for yes |
 | `input(title, detail="")` | The text the user typed, which may have several lines, or `None` |
 | `set_status(text)` | A few words in the bottom line until they change; `None` takes them away |
-| `available` | Whether a terminal shows the dialogs |
+| `set_panel(rows, title="")` | A panel beside the conversation until it changes; `None` takes it away |
+| `screen(title, tick=None)` | The whole terminal in place of the conversation, with its keys and clicks |
+| `available` | Whether a terminal shows the dialogs and screens |
 
 A dialog takes the place of the prompt. `await` it in an `async` function, and call
 `.result()` in a plain one:
@@ -201,6 +203,83 @@ sure = session.ui.confirm("Delete it?", detail="It cannot be undone.").result()
 Each extension has one place in the bottom line. All together get 40 columns, and less in a
 narrow terminal. `set_status` does nothing in a subagent. A session has no status before
 `session_start`, which comes with the first turn or command.
+
+### Rows
+
+A panel and a screen show rows. Vibe draws them in the colors of the user's theme. All names
+below come from `vibe.extensions`.
+
+```python
+rows = [
+    "plain text",
+    Line(["tests ", Span("failed", "bold error")], right="3 of 40"),
+    Line("open the log", selected=True),
+    Meter(0.35, "warning"),
+]
+```
+
+- `Span(text, style)`: `style` has any of the words `bold`, `italic` and `underline`, and a
+  color: `muted`, `accent`, `success`, `warning`, `error`, or one such as `#ffcc00`.
+- `Line(text, right="", selected=False, command=None)`: `right` stands at the right edge
+  and stays whole when `text` has to be cut. `selected` marks the row as in Vibe's lists.
+- `Meter(fraction, style="accent")`: a bar over the whole width.
+- A row is one line of text. Control characters are taken out, and an unknown style raises
+  `ValueError` where you set it.
+
+### Panels
+
+`session.ui.set_panel(rows)` shows the rows at the right of the conversation, below the
+panels of other extensions. Call it again with all rows to change them.
+
+- A row with `Line(..., command="tasks open 3")` runs that slash command at a click.
+- Long texts wrap, unless the row has something at the right. The mouse wheel scrolls.
+- A panel needs a terminal of 100 columns. A narrower one hides it, and it comes back
+  with the room. Vibe has no key that hides panels: give yours a command with a shortcut.
+- Like the status, it does nothing in a subagent and starts with `session_start`.
+
+### Screens
+
+A screen is a loop over what the user does. Show all rows again after each event:
+
+```python
+def browse(args: str, session: SessionContext) -> CommandResult:
+    chosen = 0
+    with session.ui.screen("Files") as screen:
+        for event in screen:
+            match event:
+                case Key("escape"):
+                    break
+                case Key("down"):
+                    chosen = min(chosen + 1, len(files) - 1)
+                case Key("up"):
+                    chosen = max(chosen - 1, 0)
+                case Key("enter"):
+                    return CommandResult(f"Chose {files[chosen]}")
+            first = max(0, chosen - screen.height + 1)
+            screen.show([
+                Line(name, selected=i == chosen) for i, name in enumerate(files)
+            ][first:])
+    return CommandResult()
+```
+
+In an `async` function, use `with` the same and `async for`.
+
+| Event | Means |
+| --- | --- |
+| `Resize(width, height)` | The room for rows. Always the first event, so the first pass of the loop shows something |
+| `Key(name, text)` | A key such as `a`, `space`, `enter`, `pageup`, `shift+tab` or `ctrl+x`. `text` is what it types. The mouse wheel is `up` and `down`, and a paste is `paste` with its text |
+| `Click(row, column)` | A click, counted from 0 in the rows that `show` was given |
+| `Tick()` | Nothing happened for `tick` seconds. For a screen that shows something live |
+
+- What does not fit is cut off. Nothing wraps or scrolls by itself: choose the rows to
+  show from `screen.height`.
+- Ctrl+C always closes the screen, also when the extension hangs. The loop then ends.
+  Ctrl+C, Ctrl+D, Ctrl+Y, Ctrl+Z and Ctrl+\ do not reach the extension. Esc does, so handle it.
+- Like a dialog, a screen closes when the function that opened it ends, its time does not
+  count, and without a terminal it is closed from the start, so that the loop never runs.
+- A dialog opened over a screen, and an approval of the agent, show above it. The screen
+  comes back after the answer. Of several screens the newest shows.
+- The agent works on while a screen is open.
 
 ## Editing what the model is sent
 
@@ -271,7 +350,7 @@ command's answer.
   once per session, and the log has the details.
 - `tool_call` is the exception. A check that failed must not let the call through,
   so the call is refused.
-- A command has 60 seconds, not counting its dialogs.
+- A command has 60 seconds, not counting its dialogs and screens.
 - `context` that fails 3 times in a row rests until the next turn.
 - An extension that ends the process, blocks the event loop or leaks memory does so
   for every session of the process. Vibe cannot prevent that.

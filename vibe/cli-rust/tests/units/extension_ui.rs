@@ -1,4 +1,4 @@
-//! Dialogs, status texts and shortcuts of Python extensions.
+//! Dialogs, status texts, shortcuts, panels and screens of Python extensions.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{json, Value};
@@ -7,7 +7,7 @@ use vibe_rs::extension_ui;
 use vibe_rs::question_app::{self, QuestionSource};
 
 use crate::support::wired::Wired;
-use crate::support::{bottom_bar_row, with_status};
+use crate::support::{bottom_bar_row, down, render, rows, up, with_status};
 
 fn app() -> App {
     let mut app = with_status(Status::Ready);
@@ -157,4 +157,144 @@ async fn a_session_that_opens_reads_what_extensions_show_only_when_there_are_som
         let read = "extensions/ui/read".to_owned();
         assert_eq!(wired.sent_methods().await.contains(&read), active);
     }
+}
+
+fn text(text: &str) -> Value {
+    json!([{"text": text, "style": "bold accent"}])
+}
+
+fn show(app: &mut App, panels: Value, screen: Value) {
+    let params = json!({"sessionId": "root", "status": [], "dialogs": [], "panels": panels, "screen": screen});
+    extension_ui::on_updated(app, &params);
+}
+
+fn screen(id: &str) -> Value {
+    json!({"id": id, "extension": "demo", "title": "Files", "rows": [
+        {"kind": "line", "left": text("a long name of a file"), "right": text("+10"), "selected": true},
+        {"kind": "meter", "fraction": 0.5, "style": "warning"},
+    ]})
+}
+
+/// What the event loop does for one frame.
+fn frame(wired: &mut Wired, width: u16) -> Vec<String> {
+    let drawn = rows(&render(width, 24, |frame| wired.app.draw(frame)));
+    extension_ui::screen::tell_size(&mut wired.app, &wired.client);
+    drawn
+}
+
+#[tokio::test]
+async fn panels_stand_beside_the_conversation_and_a_click_runs_the_command_of_a_row() {
+    let mut wired = Wired::ready();
+    let panels = json!([{"extension": "demo", "title": "Agents", "rows": [
+        {"kind": "line", "left": text("explore reads the long documentation of the project"), "command": "agents open 3"},
+        {"kind": "line", "left": text("tokens"), "right": text("12k")},
+    ]}]);
+    show(&mut wired.app, panels, Value::Null);
+
+    let hidden = frame(&mut wired, 99).join("\n");
+    assert!(
+        !hidden.contains("Agents"),
+        "the conversation needs the room"
+    );
+    let wide = frame(&mut wired, 120);
+    assert!(
+        wide[0].ends_with(&format!("│ {:<38}", "Agents")),
+        "{:?}",
+        wide[0]
+    );
+    assert!(
+        wide[2].contains("│ of the project"),
+        "it wraps: {:?}",
+        wide[2]
+    );
+    let last = wide.iter().find(|row| row.contains("tokens")).unwrap();
+    assert!(last.ends_with("12k "), "{last:?}");
+
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    for (y, runs) in [(0, false), (2, true)] {
+        for event in [down(90, y), up(90, y)] {
+            vibe_rs::mouse::handle(&mut wired.app, &wired.client, &tx, event);
+        }
+        let sent = wired.sent_frames().await;
+        let command = sent
+            .iter()
+            .find(|frame| frame["method"] == "extensions/command");
+        assert_eq!(command.is_some(), runs);
+        if let Some(command) = command {
+            assert_eq!(command["params"]["name"], "agents");
+            assert_eq!(command["params"]["args"], "open 3");
+        }
+    }
+
+    wired.app.todo_sidebar.open = true;
+    let both = frame(&mut wired, 120).join("\n");
+    assert!(both.contains("Todos") && both.contains("Agents"));
+}
+
+#[tokio::test]
+async fn a_screen_hears_its_size_first_and_then_every_key_in_order() {
+    let mut wired = Wired::ready();
+    show(&mut wired.app, json!([]), screen("one"));
+    let press = |wired: &mut Wired, code, modifiers| {
+        let key = KeyEvent::new(code, modifiers);
+        vibe_rs::event_loop::route_key(&mut wired.app, &wired.client, key);
+    };
+
+    let drawn = frame(&mut wired, 40);
+    assert!(drawn[0].starts_with(" Files  demo"), "{:?}", drawn[0]);
+    assert!(drawn[0].ends_with("Ctrl+C close "), "{:?}", drawn[0]);
+    assert_eq!(drawn[2], format!(" {:<34} +10 ", "a long name of a file"));
+    frame(&mut wired, 40);
+    // The first request is not answered yet for the client.
+    press(&mut wired, KeyCode::Char('a'), KeyModifiers::NONE);
+    press(&mut wired, KeyCode::BackTab, KeyModifiers::SHIFT);
+    press(&mut wired, KeyCode::Up, KeyModifiers::SHIFT);
+    press(&mut wired, KeyCode::Char('x'), KeyModifiers::CONTROL);
+    vibe_rs::event_loop::route_paste(&mut wired.app, &wired.client, "two words".into());
+
+    let sent = wired.sent_frames().await;
+    let [first] = sent.as_slice() else {
+        panic!("one at a time: {sent:?}")
+    };
+    assert_eq!(
+        first["params"]["events"],
+        json!([{"kind": "resize", "width": 38, "height": 22, "screenId": "one"}])
+    );
+    let answered = wired.events.recv().await.unwrap();
+    vibe_rs::ui_event::apply(&mut wired.app, &wired.client, answered);
+    let next = wired.next_frame().await;
+    let events = next["params"]["events"].as_array().unwrap();
+    let keys: Vec<_> = events
+        .iter()
+        .map(|event| {
+            (
+                event["name"].as_str().unwrap(),
+                event["text"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    let expected = [
+        ("a", "a"),
+        ("shift+tab", ""),
+        ("shift+up", ""),
+        ("ctrl+x", ""),
+        ("paste", "two words"),
+    ];
+    assert_eq!(keys, expected);
+}
+
+#[tokio::test]
+async fn ctrl_c_closes_a_screen_without_its_extension() {
+    let mut wired = Wired::answering_only(&[]);
+    show(&mut wired.app, json!([]), screen("one"));
+    frame(&mut wired, 40);
+
+    let key = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
+    let quits = vibe_rs::event_loop::route_key(&mut wired.app, &wired.client, key);
+    assert!(!quits);
+    // A state that crossed the key on its way.
+    show(&mut wired.app, json!([]), screen("one"));
+    assert!(wired.app.extension_ui.screen.is_none());
+    show(&mut wired.app, json!([]), screen("below"));
+    assert!(wired.app.extension_ui.screen.is_some());
 }

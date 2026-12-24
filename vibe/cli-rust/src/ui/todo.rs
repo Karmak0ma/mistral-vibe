@@ -20,6 +20,12 @@ pub fn split(app: &App, area: Rect) -> (Rect, Option<Rect>) {
     if !app.todo_sidebar.open || area.width < MIN_DOCK_WIDTH {
         return (area, None);
     }
+    let (main, sidebar) = column(area);
+    (main, Some(sidebar))
+}
+
+/// The column at the right edge for what stays beside the conversation, and the rest.
+pub(super) fn column(area: Rect) -> (Rect, Rect) {
     let sidebar_width = (area.width / 3).clamp(20, 48);
     let main = Rect {
         width: area.width - sidebar_width,
@@ -30,7 +36,7 @@ pub fn split(app: &App, area: Rect) -> (Rect, Option<Rect>) {
         width: sidebar_width,
         ..area
     };
-    (main, Some(sidebar))
+    (main, sidebar)
 }
 
 /// The todo sidebar: progress title, items by status, closing hint.

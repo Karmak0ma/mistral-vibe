@@ -1,6 +1,6 @@
-# Design: extensions, version 2 (stages 1 to 4)
+# Design: extensions, version 2
 
-Status: all four are built. The contract of what exists is
+Status: all five stages are built. The contract of what exists is
 [extensions.md](extensions.md).
 
 Goal: extensions in this personal fork that can do what the owner's pi extensions
@@ -10,7 +10,7 @@ do. The stages are:
 2. **Session control**: messages into a session, interruption, turn outcomes.
 3. **Subagents in Herdr panes**, an extension that proves stages 1 and 2.
 4. **Simple UI**: dialogs, a status line, shortcuts.
-5. Full UI: panels and custom screens. Not designed here.
+5. **Full UI**: panels and custom screens.
 
 ## Decisions already made
 
@@ -272,6 +272,21 @@ The server names in its runtime state whether it has extensions, and the client 
 then. So Vibe without extensions sends what it always sent, and the recorded sessions in
 `client-e2e` hold.
 
+## Stage 5: full UI
+
+| Part | Choice | Reason |
+| --- | --- | --- |
+| Who draws | Python sends rows of styled text, the client draws them | The terminal belongs to the Rust client. Rows keep the user's theme, cut at whole characters and take nothing that acts on the terminal |
+| Not pi's `render(width)` callback | A row has a left and a right part, and a meter fills the width | Most panels need the width only for that. Without a callback a resize needs no round trip |
+| Panel | Declared like the status; one for each extension, in one column | The extension says what is there. It has no size, focus or keys to care for |
+| Clicks in a panel | Run a slash command | No second way to run something, as with shortcuts |
+| Screen | A loop over events, in the function that opened it | Callbacks would come on another thread and need locks. The loop keeps its state in local variables, and it has the life of a dialog: what was built for stage 4 closes it |
+| Transport | The state has the rows of the top screen. Input goes the other way in batches, one request at a time | Requests run side by side in the server, so two could change the order of keys |
+| First event | Always the size | The first pass of the loop can draw. No special case before the loop |
+| Ctrl+C | Closes the screen in the client | The extension may be the one that hangs |
+| Place in the order of surfaces | Below dialogs, approvals and what the user opened | A dialog of the screen itself must show above it |
+| Panels from 100 columns | | They stay open without the user's doing, and the conversation keeps two thirds |
+
 ## Tests
 
 Each has a real risk behind it. No test repeats what another one covers.
@@ -285,9 +300,12 @@ Each has a real risk behind it. No test repeats what another one covers.
    that repeats the measured table through the tools.
 4. Stage 4: the time limit and the life of a dialog against the host; the client's
    comparison of states in Rust; one run in a terminal with a command, a guard and a key.
+5. Stage 5: the order and the end of a screen's events against the host; the order of keys,
+   the layout, clicks and Ctrl+C in Rust; one run in a terminal with both parts.
 
 ## Not included
 
 Live progress of a tool in the transcript, returning images, model calls,
-other providers, and sessions other than the current one. They belong to stage 5,
-or wait until an extension needs them.
+other providers, sessions other than the current one, a place of its own for a tool's
+result in the transcript, and hiding or replacing parts of Vibe's own UI. They wait until
+an extension needs them.

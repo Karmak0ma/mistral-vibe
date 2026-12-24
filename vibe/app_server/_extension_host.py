@@ -51,7 +51,7 @@ from weakref import WeakMethod
 
 from pydantic import ValidationError
 
-from vibe.app_server._extension_ui import RUN, ExtensionScreen, ExtensionUI, Run
+from vibe.app_server._extension_ui import RUN, ExtensionDisplay, ExtensionUI, Run
 from vibe.app_server._tool_calls import (
     ToolCall,
     ToolFailed,
@@ -150,7 +150,7 @@ class ExtensionSessionFacts:
     root_session_id: str
     control: SessionControl
     # Also of the main session.
-    screen: ExtensionScreen
+    display: ExtensionDisplay
 
 
 type ExtensionSessionLookup = Callable[[str], ExtensionSessionFacts | None]
@@ -670,7 +670,7 @@ class ExtensionHost:
             session.entries[api.name] = entries
         notices: list[str] = []
         is_subagent = facts.root_session_id != session_id
-        ui = facts.screen.ui(api.name, main=not is_subagent)
+        ui = facts.display.ui(api.name, main=not is_subagent)
         context = SessionContext(
             session_id=session_id,
             cwd=facts.cwd,

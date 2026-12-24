@@ -136,6 +136,7 @@ pub mod method {
     /// What extensions show in a session, and the answer to one of their dialogs.
     pub const EXTENSIONS_UI_READ: &str = "extensions/ui/read";
     pub const EXTENSIONS_UI_ANSWER: &str = "extensions/ui/answer";
+    pub const EXTENSIONS_UI_INPUT: &str = "extensions/ui/input";
     /// Create, replace, edit, pause or resume the session's goal.
     pub const GOAL_SET: &str = "goal/set";
     pub const GOAL_CLEAR: &str = "goal/clear";

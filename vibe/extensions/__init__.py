@@ -34,7 +34,21 @@ import threading
 from typing import Any, Literal, Protocol, overload
 
 from vibe.extensions._entry_log import Entry, EntryLog, Message
-from vibe.extensions._ui import Dialog, SessionUI
+from vibe.extensions._ui import (
+    Click,
+    Dialog,
+    Key,
+    Line,
+    Meter,
+    Resize,
+    Row,
+    Screen,
+    ScreenEvent,
+    SessionUI,
+    Span,
+    Text,
+    Tick,
+)
 
 type JsonObject = Mapping[str, Any]
 type EventName = Literal[
@@ -222,7 +236,7 @@ class SessionContext:
     notify: Callable[[str], None]
     # Of the main session, for a subagent too. Use what is below instead.
     control: SessionControl
-    # Dialogs and the status line.
+    # Dialogs, the status line, a panel and screens.
     ui: SessionUI
 
     @property
@@ -386,6 +400,7 @@ class ExtensionAPI:
 
 __all__ = [
     "Block",
+    "Click",
     "Command",
     "CommandResult",
     "ContextEvent",
@@ -396,14 +411,24 @@ __all__ = [
     "ExtensionAPI",
     "FolderTrust",
     "InputEvent",
+    "Key",
+    "Line",
     "Message",
+    "Meter",
     "ReplaceArguments",
     "ReplaceText",
+    "Resize",
+    "Row",
+    "Screen",
+    "ScreenEvent",
     "SessionContext",
     "SessionControl",
     "SessionEndEvent",
     "SessionStartEvent",
     "SessionUI",
+    "Span",
+    "Text",
+    "Tick",
     "Tool",
     "ToolCallEvent",
     "ToolError",

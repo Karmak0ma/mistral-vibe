@@ -27,6 +27,7 @@ pub enum Step {
     LeaveRail,
     ClosePicker,
     CloseSessionsPage,
+    CloseExtensionScreen,
     AwaitSwitch,
     CloseLoops,
     ClearInput,
@@ -92,6 +93,8 @@ pub fn step(app: &App) -> Step {
             Step::ClosePicker,
         ),
         (focus == Focus::SessionsPage, Step::CloseSessionsPage),
+        // Never left to the extension, which may hang.
+        (focus == Focus::ExtensionScreen, Step::CloseExtensionScreen),
         // The server is opening a session the page picked: it lands whatever is pressed, so Ctrl+C neither cancels it nor arms quit meanwhile.
         (crate::sessions_page::switching(app), Step::AwaitSwitch),
         (focus == Focus::Loops, Step::CloseLoops),
@@ -152,6 +155,7 @@ pub fn run(app: &mut App, client: &Arc<Client>, key: KeyEvent) -> bool {
         Step::LeaveRail => crate::rail::leave(app),
         Step::ClosePicker => _ = crate::rail::leave_box(app, client),
         Step::CloseSessionsPage => crate::sessions_page::close(app, client),
+        Step::CloseExtensionScreen => crate::extension_ui::screen::close(app, client),
         Step::AwaitSwitch => {}
         Step::CloseLoops => crate::loops::close(app),
         Step::ClearInput => {

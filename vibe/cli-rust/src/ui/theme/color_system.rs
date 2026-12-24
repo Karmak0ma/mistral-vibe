@@ -41,6 +41,13 @@ pub fn for_terminal(color: Color) -> Color {
     }
 }
 
+/// The color `#rrggbb` as the host terminal can render it.
+pub fn from_hex(text: &str) -> Option<Color> {
+    let rgb = u32::from_str_radix(text.strip_prefix('#')?, 16).ok()?;
+    let [_, red, green, blue] = rgb.to_be_bytes();
+    Some(for_terminal(Color::Rgb(red, green, blue)))
+}
+
 /// Rich `Color.downgrade(ColorSystem.EIGHT_BIT)`; non-RGB colors pass through.
 pub fn downgrade(color: Color) -> Color {
     let Color::Rgb(r, g, b) = color else {

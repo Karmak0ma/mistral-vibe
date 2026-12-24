@@ -175,6 +175,8 @@ pub(super) fn dispatch(
             }
         }
         MouseTarget::TodoSidebar => {}
+        MouseTarget::ExtensionPanels => crate::extension_ui::panel_mouse(app, client, event),
+        MouseTarget::ExtensionScreen => crate::extension_ui::screen::mouse(app, client, event),
         // The console log body: the wheel scrolls it (loading older pages at
         // the top) and a click copies the log line. The
         // router keeps the pressed target wherever the pointer is released,

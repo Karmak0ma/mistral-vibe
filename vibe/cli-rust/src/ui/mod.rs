@@ -26,6 +26,7 @@ pub mod context_app;
 pub mod context_bar;
 pub mod copy_light;
 pub mod debug_console;
+pub mod extension_ui;
 pub mod feedback_bar;
 pub mod footer_fit;
 pub mod footer_gauge;
@@ -148,10 +149,10 @@ pub fn draw(app: &mut App, f: &mut Frame) {
 }
 
 /// The width the session screen gets in a `width`-column terminal, beside
-/// the docked plan panel and debug console.
+/// the docked plan panel, the extensions' panels and the debug console.
 pub fn session_screen_width(app: &App, width: u16) -> u16 {
     let area = ratatui::layout::Rect::new(0, 0, width, u16::MAX);
-    let (main, _) = todo::split(app, area);
+    let (main, _, _) = extension_ui::split(app, area);
     debug_console::split(app, main).0.width
 }
 
@@ -164,7 +165,7 @@ fn draw_active_screen(app: &mut App, f: &mut Frame, area: ratatui::layout::Rect)
         return;
     }
     // Docked, not an overlay: reserving the columns first lets bottom-apps reflow into the rest.
-    let (main, sidebar) = todo::split(app, area);
+    let (main, sidebar, panels) = extension_ui::split(app, area);
     app.todo_sidebar.visible = sidebar.is_some();
     let (main, console) = debug_console::split(app, main);
     app.debug_console.visible = console.is_some();
@@ -172,6 +173,10 @@ fn draw_active_screen(app: &mut App, f: &mut Frame, area: ratatui::layout::Rect)
     if let Some(sidebar) = sidebar {
         f.buffer_mut().set_style(sidebar, theme::screen_style());
         todo::draw_sidebar(app, f, sidebar);
+    }
+    app.extension_ui.panel_clicks.clear();
+    if let Some(panels) = panels {
+        extension_ui::draw_panels(app, f, panels);
     }
     if let Some(panel) = console {
         debug_console::draw(app, f, panel);
@@ -187,6 +192,7 @@ fn draw_session_screen(app: &mut App, f: &mut Frame, area: ratatui::layout::Rect
         Focus::BranchApp => branch_app::draw(app, f, area),
         Focus::ProxySetup => proxy_setup::draw(app, f, area),
         Focus::SessionsPage => sessions_page::draw(app, f, area),
+        Focus::ExtensionScreen => extension_ui::draw_screen(app, f, area),
         Focus::Storage => storage_panel::draw(app, f, area),
         Focus::Mcp => mcp::draw(app, f, area),
         Focus::Plugins => plugins::draw(app, f, area),
