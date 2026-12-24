@@ -88,7 +88,7 @@ Register a handler with `@vibe.on("<event>")`. It gets the event and the session
 
 | Event | When | Can answer |
 | --- | --- | --- |
-| `session_start` | Before the first turn or other event of a session in this process, and right after a `/reload` | |
+| `session_start` | The terminal opened the session. Without a terminal, before its first turn. Also right after a `/reload` | |
 | `input` | The user sent a message | `ReplaceText`, `Block` |
 | `context` | Before each model call, compaction included | `EditMessages` |
 | `tool_call` | Before a tool runs | `ReplaceArguments`, `Block` |
@@ -140,6 +140,11 @@ return at once. In one of Vibe's own subagents `send` and `interrupt` raise
 | `interactive` | False in `vibe -p`, where nobody answers and the process ends with the turn |
 | `approval_policy` | The name of the policy in force now, such as `accept-edits` |
 | `model` | The alias of the model the session is set to now |
+| `thinking` | The thinking level the model works with now, such as `high` or `off` |
+| `usage` | A `SessionUsage`: `context_tokens` of the last model call, the model's `context_window`, and `input_tokens`, `cached_input_tokens` and `output_tokens` of all calls. Without subagents |
+| `todos` | The plan of the model's `todo` tool, as `Todo(text, status)` |
+| `plan_limits` | How much of the user's Vibe plan is spent, as `PlanLimit(window, percent, resets_at)` for the `month` and the `week`. As the terminal last read it: at its start and after turns, once a minute at most. Empty without a plan |
+| `shared` | A dictionary that all extensions have in common in this session, to tell each other something. It is gone when the session closes |
 | `folder_trust(folder)` | `trusted`; `undecided`, when Vibe would ask about the folder at its start there; or `untrusted`, when the user said no or there is nothing to ask about. A git worktree without a decision of its own is `trusted` when its repository is |
 
 An extension that starts another Vibe in a terminal nobody watches passes `--trust` when
@@ -201,8 +206,8 @@ sure = session.ui.confirm("Delete it?", detail="It cannot be undone.").result()
 - Dialogs wait for each other, for Vibe's own questions, and for a user who is typing.
 
 Each extension has one place in the bottom line. All together get 40 columns, and less in a
-narrow terminal. `set_status` does nothing in a subagent. A session has no status before
-`session_start`, which comes with the first turn or command.
+narrow terminal. `set_status` does nothing in a subagent. Set it in `session_start` to have
+it there from the beginning.
 
 ### Rows
 
@@ -235,7 +240,10 @@ panels of other extensions. Call it again with all rows to change them.
 - Long texts wrap, unless the row has something at the right. The mouse wheel scrolls.
 - A panel needs a terminal of 100 columns. A narrower one hides it, and it comes back
   with the room. Vibe has no key that hides panels: give yours a command with a shortcut.
-- Like the status, it does nothing in a subagent and starts with `session_start`.
+- Like the status, it does nothing in a subagent and can start with `session_start`.
+- Vibe sends only a panel that changed to the terminal. So a task that builds all rows
+  again every second is a simple way to show something that has no event, such as
+  `session.usage`.
 
 ### Screens
 

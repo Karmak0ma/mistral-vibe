@@ -60,7 +60,7 @@ from vibe.app_server._tool_calls import (
     ToolSucceeded,
 )
 from vibe.app_server._unified_scheduled_loops import unified_session_dir
-from vibe.app_server.models import ConfigIssue
+from vibe.app_server.models import AccountView, ConfigIssue
 from vibe.core.config.models import ExtensionsConfig
 from vibe.extensions import (
     Block,
@@ -192,6 +192,8 @@ class _Session:
     # Apart from ``running``: a reloaded extension goes on with the same log. A
     # session that is not saved has its entries nowhere else.
     entries: dict[str, EntryLog] = field(default_factory=dict)
+    # Not the extensions' own state either: it outlives a reload of one of them.
+    shared: dict[str, Any] = field(default_factory=dict)
 
 
 class ExtensionHost:
@@ -207,6 +209,9 @@ class ExtensionHost:
         # ``turn_settled`` handlers at work, by root session.
         self._settling: dict[str, set[asyncio.Task[None]]] = {}
         self.settings = ExtensionsConfig()
+        # As a terminal last read it. Here, because it does not read it again when it
+        # goes to another session.
+        self.account: AccountView | None = None
         # Why some extensions were left out.
         self.issues: list[ConfigIssue] = []
 
@@ -237,20 +242,26 @@ class ExtensionHost:
             # work in a session for an extension that is about to go.
             self._extensions = {api.name: api for api in loaded}
             ended: list[_Running] = []
-            replaced: list[tuple[str, ExtensionAPI]] = []
-            for session_id, session in self._sessions.items():
+            for session in self._sessions.values():
                 for name, running in list(session.running.items()):
                     if self._extensions.get(name) is not running.api:
                         ended.append(session.running.pop(name))
-                        if api := self._extensions.get(name):
-                            replaced.append((session_id, api))
             for running in ended:
                 # Before the new version shows something in the same place.
                 running.ui.close()
             await self._end(ended, SessionEndEvent("reload"))
             # Now and not at the next event: the old version may have stopped work
-            # that the new one has to go on with.
-            await asyncio.gather(*(self._begin(*each) for each in replaced))
+            # that the new one has to go on with. New extensions begin here too.
+            await asyncio.gather(*map(self.start_session, list(self._sessions)))
+
+    async def start_session(self, session_id: str) -> None:
+        """Begin now what would begin with the first turn.
+
+        For a session that a terminal shows: a panel or a status line is of use
+        before the user has written anything.
+        """
+        apis = list(self._extensions.values())
+        await asyncio.gather(*(self._begin(session_id, api) for api in apis))
 
     async def _begin(self, session_id: str, api: ExtensionAPI) -> None:
         try:
@@ -680,6 +691,7 @@ class ExtensionHost:
             notify=notices.append,
             control=facts.control,
             ui=ui,
+            shared=session.shared,
         )
         running = _Running(api, context, ui, notices)
         # A handler that was already on its way during a reload finishes with the

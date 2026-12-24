@@ -287,6 +287,16 @@ then. So Vibe without extensions sends what it always sent, and the recorded ses
 | Place in the order of surfaces | Below dialogs, approvals and what the user opened | A dialog of the screen itself must show above it |
 | Panels from 100 columns | | They stay open without the user's doing, and the conversation keeps two thirds |
 
+## After stage 5: what a sidebar needs
+
+| Part | Choice | Reason |
+| --- | --- | --- |
+| Facts of the session | Properties to read (`usage`, `todos`, `thinking`, `plan_limits`), no events | The host sends only a panel that changed, so reading them every second is cheap. An event for each would need the same facts at the start as well |
+| `context_window` | The model's, not Vibe's threshold for a compaction | An extension that holds compactions goes past the threshold |
+| `plan_limits` | What the terminal read last | It reads after turns already. A second reader would double the requests |
+| `session_start` | When the terminal opens the session | A panel or a status of use before the first message. The request for the UI state is the sign: only a terminal sends it |
+| Between extensions | One dictionary for each session, `session.shared` | A sidebar shows what other extensions know. They need not know each other |
+
 ## Tests
 
 Each has a real risk behind it. No test repeats what another one covers.

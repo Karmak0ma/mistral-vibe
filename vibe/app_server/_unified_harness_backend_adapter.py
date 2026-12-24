@@ -16189,7 +16189,10 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             case "extensions/ui/read":
                 read_params = validate_params(ExtensionUiReadParams, raw_params)
                 self._require_session(read_params.session_id)
-                response = self._extension_display.read()
+                return DispatchResult(
+                    self._extension_display.read(),
+                    after_response=self._after_extension_ui_read,
+                )
             case "extensions/ui/answer":
                 answer = validate_params(ExtensionUiAnswerParams, raw_params)
                 self._require_session(answer.session_id)
@@ -16257,6 +16260,12 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             case _:
                 raise method_not_found(method)
         return DispatchResult(response)
+
+    def _after_extension_ui_read(self) -> None:
+        # A change in the meantime may have reached the client before the answer, which
+        # it then replaced with something older.
+        self._extension_display.changed()
+        self._extension_messages.start_extensions()
 
     async def _stop_background_process(
         self, raw_params: dict[str, Any]
@@ -21623,6 +21632,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         after = self._context.config_orchestrator.config
         if after is not before:
             await self._apply_derivation_when_idle()
+        self._context.extensions.account = account
         return account
 
     def console_base_url(self) -> str:

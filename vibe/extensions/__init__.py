@@ -62,15 +62,17 @@ type EventName = Literal[
     "session_end",
 ]
 type TurnOutcome = Literal["completed", "interrupted", "failed"]
+type TodoStatus = Literal["pending", "in_progress", "completed", "cancelled"]
 type FolderTrust = Literal["trusted", "untrusted", "undecided"]
 
 
 @dataclass(frozen=True, slots=True)
 class SessionStartEvent:
-    """The first turn of this session begins, or something else that comes first.
+    """The terminal opened this session, or its first turn begins, if that is earlier.
 
-    Also after a restart of Vibe, and right after a ``/reload``. ``session.entries`` is still empty then: which
-    entries belong to the conversation is known from the first ``context`` event.
+    Also after a restart of Vibe, and right after a ``/reload``. ``session.entries``
+    is still empty then: which entries belong to the conversation is known from the
+    first ``context`` event.
     """
 
 
@@ -206,6 +208,40 @@ class CommandResult:
     prompt: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class SessionUsage:
+    """The tokens of a session, as the provider counted them."""
+
+    # In the last model call, its reply included. 0 before the first one.
+    context_tokens: int
+    # What the model can take. Vibe may summarize the history before that.
+    context_window: int
+    # In all calls so far. The input includes what came from the provider's cache.
+    input_tokens: int
+    cached_input_tokens: int
+    output_tokens: int
+
+
+@dataclass(frozen=True, slots=True)
+class Todo:
+    """One item of the plan that the model keeps with Vibe's ``todo`` tool."""
+
+    text: str
+    status: TodoStatus
+
+
+@dataclass(frozen=True, slots=True)
+class PlanLimit:
+    """How much of a Vibe plan's included usage is spent."""
+
+    # ``month``, ``week``, or another that the platform names.
+    window: str
+    # Past 100 when the plan goes on with pay-as-you-go.
+    percent: float
+    # As ISO 8601. None when the platform does not say.
+    resets_at: str | None
+
+
 class SessionControl(Protocol):
     """Vibe's side of what a :class:`SessionContext` can do."""
 
@@ -215,6 +251,14 @@ class SessionControl(Protocol):
     def approval_policy(self) -> str: ...
     @property
     def model(self) -> str: ...
+    @property
+    def thinking(self) -> str: ...
+    @property
+    def usage(self) -> SessionUsage: ...
+    @property
+    def todos(self) -> Sequence[Todo]: ...
+    @property
+    def plan_limits(self) -> Sequence[PlanLimit]: ...
     def folder_trust(self, folder: Path) -> FolderTrust: ...
     def send(self, text: str, *, wake: bool) -> None: ...
     def interrupt(self) -> None: ...
@@ -238,6 +282,9 @@ class SessionContext:
     control: SessionControl
     # Dialogs, the status line, a panel and screens.
     ui: SessionUI
+    # For the extensions to tell each other something: all of them have the same
+    # dictionary in a session. Kept in memory until the session closes.
+    shared: dict[str, Any] = field(default_factory=dict)
 
     @property
     def interactive(self) -> bool:
@@ -253,6 +300,30 @@ class SessionContext:
     def model(self) -> str:
         """The alias of the model the session is set to now."""
         return self.control.model
+
+    @property
+    def thinking(self) -> str:
+        """The thinking level the model works with now, such as ``high`` or ``off``."""
+        return self.control.thinking
+
+    @property
+    def usage(self) -> SessionUsage:
+        """The tokens of the main session, without those of its subagents."""
+        return self.control.usage
+
+    @property
+    def todos(self) -> Sequence[Todo]:
+        """The plan of the main session, as the model last wrote it."""
+        return self.control.todos
+
+    @property
+    def plan_limits(self) -> Sequence[PlanLimit]:
+        """The limits of the user's Vibe plan, as the terminal last read them.
+
+        It reads them at its start and after turns, once a minute at most. Empty until
+        then, and without such a plan or a Mistral model.
+        """
+        return self.control.plan_limits
 
     def folder_trust(self, folder: Path) -> FolderTrust:
         """Whether the user lets ``folder`` configure Vibe.
@@ -415,6 +486,7 @@ __all__ = [
     "Line",
     "Message",
     "Meter",
+    "PlanLimit",
     "ReplaceArguments",
     "ReplaceText",
     "Resize",
@@ -426,9 +498,12 @@ __all__ = [
     "SessionEndEvent",
     "SessionStartEvent",
     "SessionUI",
+    "SessionUsage",
     "Span",
     "Text",
     "Tick",
+    "Todo",
+    "TodoStatus",
     "Tool",
     "ToolCallEvent",
     "ToolError",

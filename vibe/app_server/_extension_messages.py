@@ -1,5 +1,5 @@
-"""What a Python extension does to a root session: messages, interruptions, and
-hearing how each turn ended.
+"""What a Python extension does to a root session and knows of it: messages,
+interruptions, how each turn ended, the tokens and the plan.
 
 ``vibe.extensions.SessionContext`` promises an extension that it can call these from
 any thread and that a message is delivered once. This module keeps both promises:
@@ -21,12 +21,14 @@ after the user stopped a turn. A message past them takes the third way.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Sequence
 from dataclasses import dataclass
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 from uuid import uuid4
+
+from pydantic import ValidationError
 
 from mistralai_vibe_local_harness.session_protocol import JsonObject
 from mistralai_vibe_local_harness.vibe._request_origin import FROM_SESSION_META_KEY
@@ -41,12 +43,17 @@ from vibe.app_server._untyped_prompts import (
     SUBSCRIPTION_EVENT_DISPLAY_BLOCK,
 )
 from vibe.app_server.models import (
+    CompletedEffectState,
     ContentBlock,
+    PublicEffectEntry,
     PublicEntryGenerationStatus,
     PublicHistoryEntry,
     PublicMessageEntry,
     PublicTurnStatus,
     TextContentBlock,
+    TodoEffectDetail,
+    TodoEffectOutput,
+    TodoEffectStatus,
 )
 from vibe.app_server.protocol import (
     ProtocolErrorCode,
@@ -57,7 +64,15 @@ from vibe.core.trusted_folders import (
     linked_worktree_repository,
     maybe_build_workspace_trust_prompt,
 )
-from vibe.extensions import FolderTrust, TurnOutcome, TurnSettledEvent
+from vibe.extensions import (
+    FolderTrust,
+    PlanLimit,
+    SessionUsage,
+    Todo,
+    TodoStatus,
+    TurnOutcome,
+    TurnSettledEvent,
+)
 from vibe.user_content import UserDisplayContent
 
 if TYPE_CHECKING:
@@ -72,6 +87,12 @@ EXTENSION_INTERRUPT: Final = "Stopped by an extension"
 # How long until the ways are tried again when the session is busy with something
 # that is no turn, such as a compaction. Polled, because its ends are not reported.
 _RETRY_S: Final = 0.5
+_TODO_STATUS: Final[dict[TodoEffectStatus, TodoStatus]] = {
+    TodoEffectStatus.PENDING: "pending",
+    TodoEffectStatus.IN_PROGRESS: "in_progress",
+    TodoEffectStatus.COMPLETED: "completed",
+    TodoEffectStatus.CANCELLED: "cancelled",
+}
 # Smart approve takes what a user says for permission. This is not the user.
 _NOT_THE_USER: Final[JsonObject] = {FROM_SESSION_META_KEY: {"role": "peer"}}
 
@@ -97,6 +118,8 @@ class ExtensionMessages(SessionFollowerConsumer):
         self._joined = 0
         # The last thing the model said in the turn that runs.
         self._reply = ""
+        # None until the plan is known from the history or from a new entry.
+        self._todos: tuple[Todo, ...] | None = None
 
     # What an extension calls, from any thread.
 
@@ -113,6 +136,41 @@ class ExtensionMessages(SessionFollowerConsumer):
     def model(self) -> str:
         return (
             self._adapter._context.config_orchestrator.config.get_active_model().alias
+        )
+
+    @property
+    def thinking(self) -> str:
+        # Not from the user's settings, which may leave it to the model.
+        return self._adapter._running.adapter_config.active_model.thinking
+
+    @property
+    def usage(self) -> SessionUsage:
+        stats = self._adapter._runtime.stats
+        # The runtime's own "context window" is the threshold for a compaction, which
+        # an extension that holds compactions goes past.
+        context = self._adapter._running.core_config.settings.context
+        return SessionUsage(
+            context_tokens=stats.context_tokens,
+            context_window=context.model_facts.context_window,
+            input_tokens=stats.session_prompt_tokens,
+            cached_input_tokens=stats.session_cached_tokens,
+            output_tokens=stats.session_completion_tokens,
+        )
+
+    @property
+    def todos(self) -> Sequence[Todo]:
+        return self._todos or ()
+
+    @property
+    def plan_limits(self) -> Sequence[PlanLimit]:
+        account = self._adapter._context.extensions.account
+        if account is None or (budget := account.budget) is None:
+            return ()
+        # The platform may list the month among the windows as well.
+        inner = [window for window in budget.windows if window.name != "month"]
+        return (
+            PlanLimit("month", budget.usage_percentage, budget.reset_at),
+            *(PlanLimit(w.name, w.usage_percentage, w.resets_at) for w in inner),
         )
 
     def folder_trust(self, folder: Path) -> FolderTrust:
@@ -136,8 +194,16 @@ class ExtensionMessages(SessionFollowerConsumer):
 
     def on_this_loop(self) -> ExtensionMessages:
         """Ready for an extension; called on the event loop of the session."""
-        self._loop = asyncio.get_running_loop()
+        if self._loop is None:
+            self._loop = asyncio.get_running_loop()
+            self._spawn(self._read_todos())
         return self
+
+    def start_extensions(self) -> None:
+        """Let every extension begin, without waiting for the first turn."""
+        self._spawn(
+            self._adapter._context.extensions.start_session(self._adapter.session_id)
+        )
 
     def _from_any_thread(self) -> asyncio.AbstractEventLoop:
         if self._loop is None or self._adapter._closed:
@@ -147,6 +213,8 @@ class ExtensionMessages(SessionFollowerConsumer):
     # What the session reports.
 
     def entry_reported(self, entry: PublicHistoryEntry) -> None:
+        if (todos := _todos(entry)) is not None:
+            self._todos = todos
         if not isinstance(entry, PublicMessageEntry):
             return
         if entry.role == "user":
@@ -158,6 +226,10 @@ class ExtensionMessages(SessionFollowerConsumer):
         ):
             self._reply = _text(entry)
 
+    def history_reset(self) -> None:
+        if self._loop is not None:
+            self._spawn(self._read_todos())
+
     def turn_ended(self, ended: EndedTurn) -> None:
         reply, self._reply = self._reply, ""
         self._adapter._context.extensions.turn_settled(
@@ -165,6 +237,14 @@ class ExtensionMessages(SessionFollowerConsumer):
         )
 
     # On the event loop.
+
+    async def _read_todos(self) -> None:
+        self._todos = None
+        entries = await self._adapter._read_history_entries()
+        # What was reported in the meantime is newer.
+        if self._todos is None:
+            found = (_todos(entry) for entry in reversed(entries))
+            self._todos = next((todos for todos in found if todos is not None), ())
 
     def _post(self, message: _Message) -> None:
         self._pending.append(message)
@@ -321,6 +401,21 @@ class ExtensionMessages(SessionFollowerConsumer):
             return
         if result.after_response is not None:
             result.after_response()
+
+
+def _todos(entry: PublicHistoryEntry) -> tuple[Todo, ...] | None:
+    """The plan that ``entry`` wrote or read, if it did."""
+    if (
+        not isinstance(entry, PublicEffectEntry)
+        or not isinstance(entry.detail, TodoEffectDetail)
+        or not isinstance(entry.state, CompletedEffectState)
+    ):
+        return None
+    try:
+        output = TodoEffectOutput.model_validate(entry.state.output)
+    except ValidationError:
+        return None
+    return tuple(Todo(item.content, _TODO_STATUS[item.status]) for item in output.todos)
 
 
 def _display() -> UserDisplayContent:

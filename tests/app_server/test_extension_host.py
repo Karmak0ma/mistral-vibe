@@ -45,6 +45,7 @@ from vibe.extensions import (
     Resize,
     ScreenEvent,
     SessionContext,
+    SessionUsage,
     Span,
     Tick,
     Tool,
@@ -64,6 +65,10 @@ class _Control:
     interactive = True
     approval_policy = "default"
     model = "medium"
+    thinking = "off"
+    usage = SessionUsage(0, 0, 0, 0, 0)
+    todos = ()
+    plan_limits = ()
 
     def folder_trust(self, folder: Path) -> FolderTrust:
         raise AssertionError("not expected here")
