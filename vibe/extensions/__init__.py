@@ -242,7 +242,8 @@ class SessionContext:
 
         ``"undecided"`` when it holds something to trust, such as an ``AGENTS.md``,
         and Vibe would ask about it at its start there. ``"untrusted"`` when the user
-        said no, and when there is nothing to ask about.
+        said no, and when there is nothing to ask about. A git worktree without a
+        decision of its own has that of its repository, if that is trusted.
         """
         return self.control.folder_trust(folder)
 

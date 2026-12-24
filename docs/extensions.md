@@ -134,7 +134,11 @@ return at once. In one of Vibe's own subagents `send` and `interrupt` raise
 | `interactive` | False in `vibe -p`, where nobody answers and the process ends with the turn |
 | `approval_policy` | The name of the policy in force now, such as `accept-edits` |
 | `model` | The alias of the model the session is set to now |
-| `folder_trust(folder)` | `trusted`; `undecided`, when Vibe would ask about the folder at its start there; or `untrusted`, when the user said no or there is nothing to ask about |
+| `folder_trust(folder)` | `trusted`; `undecided`, when Vibe would ask about the folder at its start there; or `untrusted`, when the user said no or there is nothing to ask about. A git worktree without a decision of its own is `trusted` when its repository is |
+
+An extension that starts another Vibe in a terminal nobody watches passes `--trust` when
+`folder_trust` says `trusted`, and sets `VIBE_NO_TRUST_PROMPT=1`. Vibe then does not ask
+about a folder that is not trusted; it leaves its configuration out, as `vibe -p` does.
 
 A message joins the turn that runs, also one that is about to end: the model then goes
 on. When no turn runs it starts one. With `wake=False`, and always in `vibe -p`, it goes

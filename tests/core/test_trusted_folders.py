@@ -4,6 +4,7 @@ import errno
 import os
 from pathlib import Path
 import stat
+import subprocess
 import threading
 import time
 import tomllib
@@ -24,6 +25,7 @@ from vibe.core.trusted_folders import (
     find_trustable_files,
     find_untrusted_config_dirs,
     has_agents_md_file,
+    linked_worktree_repository,
 )
 from vibe.core.utils.file_lock import acquire_file_lock, release_file_lock
 
@@ -1364,3 +1366,32 @@ class TestFindGitRepoAncestor:
         monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path / "home"))
 
         assert find_git_repo_ancestor(cwd) is None
+
+
+class TestLinkedWorktreeRepository:
+    def test_finds_the_repository_only_when_it_names_the_worktree(
+        self, tmp_path: Path
+    ) -> None:
+        def git(*arguments: str) -> None:
+            identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+            command = ["git", "-C", str(repository), *identity, *arguments]
+            subprocess.run(command, check=True, capture_output=True)
+
+        repository = tmp_path / "repository"
+        repository.mkdir()
+        git("init")
+        git("commit", "--allow-empty", "-m", "first")
+        worktree = tmp_path / "elsewhere/worktree"
+        git("worktree", "add", str(worktree))
+        (worktree / "src").mkdir()
+
+        assert linked_worktree_repository(worktree) == repository / ".git"
+        assert linked_worktree_repository(worktree / "src") == repository / ".git"
+        assert linked_worktree_repository(repository) is None
+        assert linked_worktree_repository(tmp_path) is None
+
+        # A folder that claims to be that worktree, to be trusted like it.
+        impostor = tmp_path / "impostor"
+        impostor.mkdir()
+        (impostor / ".git").write_text((worktree / ".git").read_text())
+        assert linked_worktree_repository(impostor) is None

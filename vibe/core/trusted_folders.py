@@ -81,6 +81,34 @@ def find_git_repo_ancestor(path: Path) -> Path | None:
     return None
 
 
+def linked_worktree_repository(path: Path) -> Path | None:
+    """The git folder of the repository whose linked worktree holds *path*.
+
+    A worktree only points at its repository from a ``.git`` file, which anyone can
+    write into a folder of theirs to be taken for a worktree of a trusted repository.
+    So the repository must name the worktree too.
+    """
+    resolved = path.expanduser().resolve()
+    for folder in (resolved, *resolved.parents):
+        dot_git = folder / ".git"
+        try:
+            if not dot_git.exists():
+                continue
+            pointer = dot_git.read_text("utf-8") if dot_git.is_file() else ""
+            if not pointer.startswith("gitdir:"):
+                return None
+            admin = (folder / pointer.removeprefix("gitdir:").strip()).resolve()
+            # ``<git folder>/worktrees/<name>``; a submodule has no such place.
+            if admin.parent.name != "worktrees":
+                return None
+            named = (admin / (admin / "gitdir").read_text("utf-8").strip()).resolve()
+        except (OSError, ValueError) as e:
+            logger.warning("Skipping unreadable git file=%s: %s", dot_git, e)
+            return None
+        return admin.parent.parent if named == dot_git else None
+    return None
+
+
 def find_trustable_files(path: Path) -> list[str]:
     """Relative paths of files/dirs under *path* that would modify agent behavior."""
     resolved = path.resolve()

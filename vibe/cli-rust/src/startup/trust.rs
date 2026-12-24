@@ -14,12 +14,18 @@ use super::StartupEvent;
 
 /// Gate the session on the user's answer when the cwd is untrusted. A trusted
 /// cwd answers without any details.
+///
+/// `VIBE_NO_TRUST_PROMPT` leaves an untrusted cwd untrusted without a question, as
+/// headless mode does: whoever starts Vibe in a terminal nobody watches sets it.
 pub async fn resolve_workspace_trust(
     client: &Arc<Client>,
     event_tx: &mpsc::Sender<StartupEvent>,
     cwd: &Option<String>,
     trust_rx: &mut mpsc::Receiver<String>,
 ) -> Result<()> {
+    if std::env::var_os("VIBE_NO_TRUST_PROMPT").is_some_and(|value| !value.is_empty()) {
+        return Ok(());
+    }
     let params = WorkspaceTrustStatusParams { cwd: cwd.clone() };
     let value = serde_json::to_value(&params)?;
     let result = client

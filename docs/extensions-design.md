@@ -235,8 +235,9 @@ instructions as the text.
 
 - **Approvals**: a child starts with the parent's `approval_policy`. The user
   answers its questions in its pane.
-- **Trust**: a child trusts its folder when the user does. In a folder without a
-  decision the task is refused: Vibe would ask in a pane that nobody may look at.
+- **Trust**: a child trusts its folder when the user does, and a git worktree when the
+  user trusts its repository. Elsewhere it works without the folder's configuration, and
+  the parent's model is told. It never asks: nobody may look at its pane.
 - **Compaction**: DCP needs Vibe not to summarize the history at its threshold, so an
   extension can hold that off (`EditMessages.hold_compaction`).
 - **When the parent closes**, running children are killed. After a crash or a `/reload`

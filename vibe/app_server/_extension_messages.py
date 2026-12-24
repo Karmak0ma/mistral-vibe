@@ -53,7 +53,10 @@ from vibe.app_server.protocol import (
     TurnInterruptParams,
     TurnSteerParams,
 )
-from vibe.core.trusted_folders import maybe_build_workspace_trust_prompt
+from vibe.core.trusted_folders import (
+    linked_worktree_repository,
+    maybe_build_workspace_trust_prompt,
+)
 from vibe.extensions import FolderTrust, TurnOutcome, TurnSettledEvent
 from vibe.user_content import UserDisplayContent
 
@@ -115,7 +118,12 @@ class ExtensionMessages(SessionFollowerConsumer):
     def folder_trust(self, folder: Path) -> FolderTrust:
         # The session's own store: it also knows what was trusted for this session.
         store = self._adapter._context.harness_files.trust_store
-        if store.is_trusted(folder):
+        decision = store.is_trusted(folder)
+        if decision is None and (repository := linked_worktree_repository(folder)):
+            # The same project in one more place. Vibe itself asks about each worktree,
+            # which would stop an extension that makes one to work in.
+            decision = store.is_trusted(repository) or None
+        if decision:
             return "trusted"
         asks = maybe_build_workspace_trust_prompt(folder, manager=store) is not None
         return "undecided" if asks else "untrusted"
