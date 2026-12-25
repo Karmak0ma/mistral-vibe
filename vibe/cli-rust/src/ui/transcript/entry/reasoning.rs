@@ -25,7 +25,8 @@ pub(super) fn push_reasoning(
         expand_marker(expanded).to_string()
     };
     let label = if in_progress { "Thinking" } else { "Thought" };
-    let style = theme::muted_style();
+    let own = theme::blocks().thinking_text.map(theme::text);
+    let style = own.unwrap_or_else(theme::muted_style);
     lines.push(Line::from(vec![
         Span::styled(format!("{marker} "), style),
         Span::styled(label, style),

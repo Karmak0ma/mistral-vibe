@@ -163,6 +163,7 @@ pub(crate) fn reload_config(app: &mut App, client: &Arc<Client>) {
         return;
     };
     app.begin_command_loading(crate::ui::loading::RELOADING_STATUS);
+    crate::theme_picker::reload_user_themes(app);
     let client = client.clone();
     crate::work::spawn(async move {
         let result = client

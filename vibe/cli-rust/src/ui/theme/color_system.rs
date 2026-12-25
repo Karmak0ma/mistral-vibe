@@ -43,9 +43,17 @@ pub fn for_terminal(color: Color) -> Color {
 
 /// The color `#rrggbb` as the host terminal can render it.
 pub fn from_hex(text: &str) -> Option<Color> {
-    let rgb = u32::from_str_radix(text.strip_prefix('#')?, 16).ok()?;
-    let [_, red, green, blue] = rgb.to_be_bytes();
-    Some(for_terminal(Color::Rgb(red, green, blue)))
+    rgb_from_hex(text).map(for_terminal)
+}
+
+/// The color `#rrggbb` itself, for a color that others are blended from.
+pub fn rgb_from_hex(text: &str) -> Option<Color> {
+    let digits = text.strip_prefix('#')?;
+    if digits.len() != 6 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        return None;
+    }
+    let [_, red, green, blue] = u32::from_str_radix(digits, 16).ok()?.to_be_bytes();
+    Some(Color::Rgb(red, green, blue))
 }
 
 /// Rich `Color.downgrade(ColorSystem.EIGHT_BIT)`; non-RGB colors pass through.

@@ -4,8 +4,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ratatui::style::Color;
 
+use super::user::{self, Blocks};
+
 /// A theme's palette, pre-resolved to the exact RGB each cell is painted with.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Theme {
     pub name: &'static str,
     /// Light vs dark; selects the picker marker's ANSI-mapped green.
@@ -83,14 +85,24 @@ pub const ALL: &[Theme] = &[
     Theme { name: "tokyo-night", dark: true, background: rgb(0x1A1B26), foreground: rgb(0xA9B1D6), primary: rgb(0xBB9AF7), accent: rgb(0xFF9E64), secondary: rgb(0x7AA2F7), warning: rgb(0xDFAF68), error: rgb(0xF6768E), success: rgb(0x9ECE6A), text_success: rgb(0xBEDE9C), text_error: rgb(0xF9A4B4), surface: rgb(0x24283B), popup_border: rgb(0x6F758F), selection_bg: rgb(0x6A5A8E), input_selection_bg: rgb(0x62557C), block_cursor_bg: rgb(0xBB9AF7), block_cursor_fg: rgb(0x181420), input_cursor_bg: rgb(0xA9B1D6), scrollbar: rgb(0x62667E), panel_lighten_1: rgb(0x53597A) },
 ];
 
-/// Index into `ALL` of the currently active theme. Seeded from config at startup.
+/// Index of the currently active theme: into `ALL`, and past its end into the user's own. Seeded from config at startup.
 static ACTIVE: AtomicUsize = AtomicUsize::new(12);
 /// Process-local resolution of the persisted `auto` value, seeded dark.
 static AUTO_RESOLVED: AtomicUsize = AtomicUsize::new(7);
 
 /// The active theme's palette.
 pub fn active() -> &'static Theme {
-    &ALL[ACTIVE.load(Ordering::Relaxed).min(ALL.len() - 1)]
+    let index = active_index();
+    match index.checked_sub(ALL.len()).and_then(user::get) {
+        Some(own) => &own.theme,
+        None => &ALL[index.min(ALL.len() - 1)],
+    }
+}
+
+/// The active theme's colors for the blocks of a conversation.
+pub fn blocks() -> Blocks {
+    let own = active_index().checked_sub(ALL.len()).and_then(user::get);
+    own.map_or_else(Blocks::default, |own| own.blocks)
 }
 
 /// `$ansi-background`: black for dark and ANSI white for light.
@@ -120,14 +132,14 @@ pub fn chip_background() -> Color {
     active().panel_lighten_1
 }
 
-/// Index into `ALL` of the active theme.
+/// The active theme's index, see `ACTIVE`.
 pub fn active_index() -> usize {
-    ACTIVE.load(Ordering::Relaxed).min(ALL.len() - 1)
+    ACTIVE.load(Ordering::Relaxed)
 }
 
-/// Point the active theme at `index` in `ALL` (live preview / selection).
+/// Point the active theme at `index` (live preview / selection).
 pub fn set_active_index(index: usize) {
-    if index < ALL.len() {
+    if index < ALL.len() || user::get(index - ALL.len()).is_some() {
         ACTIVE.store(index, Ordering::Relaxed);
     }
 }
@@ -139,8 +151,13 @@ pub(super) fn set_auto(name: &str) {
     }
 }
 
-/// The `ALL` index for a theme name; resolving is pure after startup detection.
+/// The index of a theme name, a built-in one or the user's.
 pub fn resolve(name: &str) -> Option<usize> {
+    resolve_built_in(name).or_else(|| Some(ALL.len() + user::position_of(name)?))
+}
+
+/// The `ALL` index for a theme name; resolving is pure after startup detection.
+pub(super) fn resolve_built_in(name: &str) -> Option<usize> {
     if name == AUTO_NAME {
         return Some(AUTO_RESOLVED.load(Ordering::Relaxed).min(ALL.len() - 1));
     }

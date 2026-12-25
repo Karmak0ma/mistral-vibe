@@ -659,11 +659,11 @@ pub struct ConfigScreen {
 pub struct ThemePicker {
     /// While set the picker replaces the input box: title, option list, hint.
     pub open: bool,
-    /// Highlighted option (0 = `auto`, then `theme::ALL`) and the viewport.
+    /// Highlighted option (an index into `theme_picker::options`) and the viewport.
     pub list: crate::option_list::OptionList<crate::option_list::SingleAction>,
     /// Option index carrying the current configured name, including `auto`.
     pub current: usize,
-    /// `theme::ALL` index to restore if the picker is cancelled (Esc).
+    /// The `theme::active_index` to restore if the picker is cancelled (Esc).
     pub original: usize,
     /// Deadline of the pending debounced preview.
     pub preview_at: Option<Instant>,

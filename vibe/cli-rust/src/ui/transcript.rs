@@ -2,6 +2,7 @@
 
 mod anchor;
 mod banner;
+mod block;
 pub(crate) mod diff;
 mod difflib;
 mod document;

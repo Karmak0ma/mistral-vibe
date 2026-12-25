@@ -10,11 +10,19 @@ use crate::ui::theme;
 /// arrow keys do not repaint per step.
 pub const PREVIEW_DEBOUNCE: Duration = Duration::from_millis(100);
 
-/// The picker options: `auto` first, then every theme in `theme::ALL` order.
+/// The picker options: `auto` first, then the user's own themes, then every theme in `theme::ALL` order.
 pub fn options() -> Vec<&'static str> {
     let mut names = vec![theme::AUTO_NAME];
+    names.extend(theme::user::names());
     names.extend(theme::ALL.iter().map(|t| t.name));
     names
+}
+
+/// Read the user's theme files anew, so an edit of one shows without a restart.
+pub fn reload_user_themes(app: &mut App) {
+    for problem in theme::reload_user_themes(&app.session.startup_config.theme) {
+        crate::notices::warn(app, &problem);
+    }
 }
 
 /// Open the picker highlighted on the configured theme.

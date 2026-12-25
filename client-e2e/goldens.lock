@@ -605,6 +605,8 @@ extensions/screen 5ef88b34dc37
 
 extensions/status_and_panel cfc96a0a62ae
 
+extensions/theme_blocks bd88aff61fb3
+
 external_editor/cancelled 5b4ca7a42ab3
 
 external_editor/collapsed_paste f017ea2887ed
