@@ -72,8 +72,9 @@ variable. Use `session.state` for memory and `session.entries` for disk.
 The model knows the tool as `<extension>__<name>`, here `demo__count_words`. A tool
 raises `ToolError` to refuse a call; the model reads the message. A tool has
 `timeout_s=600` seconds; `None` removes the limit. A command runs at once, also while the agent works. Its `text` is shown to the user. Its `prompt`, if
-any, is sent to the model as the user's next message. A built-in command of the
-same name wins.
+any, is sent to the model as the user's next message, unless the user has gone to
+another session by then. A built-in command of the same name wins, except `/login` and
+`/logout`, which an extension can replace.
 
 `Command(..., shortcut="alt+s")` also gives it a key, which runs it without arguments
 while the prompt has the focus. A shortcut is `f1` to `f12`, or `ctrl+`, `alt+` or
@@ -89,7 +90,7 @@ Register a handler with `@vibe.on("<event>")`. It gets the event and the session
 | Event | When | Can answer |
 | --- | --- | --- |
 | `session_start` | The terminal opened the session. Without a terminal, before its first turn. Also right after a `/reload` | |
-| `input` | The user sent a message | `ReplaceText`, `Block` |
+| `input` | The user sent a message that starts a turn. One that joins a running turn is not reported | `ReplaceText`, `Block` |
 | `context` | Before each model call, compaction included | `EditMessages` |
 | `tool_call` | Before a tool runs | `ReplaceArguments`, `Block` |
 | `tool_result` | Before the model reads a result | `ReplaceText` |
@@ -106,7 +107,12 @@ tools by their qualified name, such as `file_system.bash`.
 failed. `turn_settled` comes after every turn of a main session, not of a subagent.
 
 While a shell command runs, the terminal shows its output as it comes. `tool_result`
-changes what the model reads, not what the user saw.
+changes what the model reads, not what the user saw. Its text takes the place of all
+the text and data of the result, also for a program the model wrote; images stay.
+
+With `experimental_target_runtime` (off by default), no hook event and no `context` is
+reported: a `tool_call` check guards nothing there. Vibe tells the user which extensions
+that concerns.
 
 ## What runs at the same time
 
@@ -137,6 +143,7 @@ return at once. In one of Vibe's own subagents `send` and `interrupt` raise
 | --- | --- |
 | `send(text, wake=True)` | Gives the model a message that the user did not type |
 | `interrupt()` | Stops the turn that runs, if any |
+| `cwd` | The folder the session works in now: it can move to a worktree |
 | `interactive` | False in `vibe -p`, where nobody answers and the process ends with the turn |
 | `approval_policy` | The name of the policy in force now, such as `accept-edits` |
 | `model` | The alias of the model the session is set to now |
@@ -260,6 +267,7 @@ def deploy(call, session):
   without it the result that the model reads shows there.
 - A card has two more kinds of rows: `Markdown(text)`, drawn as the model's replies with
   their code blocks, and `Diff(old, new, path="", start_line=None)`, drawn as Vibe's edits.
+  `start_line` is the line of the file where `old` begins, from 1.
 - It is for any tool, not only the extension's own. A `tool_call` or `tool_result` handler
   has the `call_id` of Vibe's tools and those of MCP servers. When two extensions draw the
   same call the last one counts.
@@ -350,11 +358,11 @@ were received.
 | `{"type": "replace", "start", "end", "text"}` | One context message in place of `start` up to, not including, `end` |
 | `{"type": "insert", "index", "text"}` | One more context message before `index` |
 | `{"type": "append", "index", "text"}` | Text at the end of a system, user or tool message |
-| `{"type": "set_tool_result", "index", "text"}` | Other text for a tool result |
+| `{"type": "set_tool_result", "index", "text"}` | This text alone for a tool result: an image in it goes too |
 | `{"type": "set_reply", "index", "text"?, "arguments"?}` | Other text, or other arguments by tool call ID, for a reply |
 
 Either all edits apply or none. An edit cannot remove the system prompt or separate
-a tool call from its results.
+a tool call from its results, or leave a reply without text and tool calls.
 
 Answer with the same edits for the same messages. A provider's prompt cache ends at
 the first difference from the last request.
@@ -381,9 +389,18 @@ until its `session_end` handler stops it.
 is pinned to a place in the conversation: to the last message, or with
 `call_id=...` to the tool call that made it. `entries()` returns those whose place
 is still there. A rewind therefore hides what was saved after that point, and a
-fork starts with what its history holds, without any work by the extension. It is
+fork starts with what its history holds, without any work by the extension. What
+other extensions edit of the request changes nothing about that. It is
 empty until the first `context` event of the process, and a compaction hides every
 entry made before it.
+
+| Part of `session.entries` | Meaning |
+| --- | --- |
+| `entries()` | Those that belong to the conversation, in its order: `data`, the time `at` and the `index` of the message |
+| `append(data, after=None, call_id=None)` | Saves one, pinned to the message with the index `after`, to the last one, or to a tool call |
+| `view(messages)` | What `entries()` would be for other messages, such as the first ones |
+| `names` | A name for each message, the same in every request, in a fork and after a restart |
+| `seen_at(index)` | When the message was first sent, in seconds since the epoch |
 
 `vibe.data_dir` is a folder for the extension's own files, such as settings. Create
 it before use.
@@ -398,6 +415,8 @@ command's answer.
   once per session, and the log has the details.
 - `tool_call` is the exception. A check that failed must not let the call through,
   so the call is refused.
+- A tool or a command that Vibe cannot offer, such as one with a schema that is not
+  JSON, keeps its extension from loading.
 - A command has 60 seconds, not counting its dialogs and screens.
 - `context` that fails 3 times in a row rests until the next turn.
 - An extension that ends the process, blocks the event loop or leaks memory does so

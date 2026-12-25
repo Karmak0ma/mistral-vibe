@@ -3422,6 +3422,11 @@ class HarnessProcess:
                         ),
                         *_managed_config_issues(orchestrator),
                         *self.extensions.issues,
+                        *(
+                            self.extensions.target_runtime_issues()
+                            if config.experimental_target_runtime
+                            else ()
+                        ),
                         *plugin_hook_issues,
                         *(
                             unoffered_tools_issues(

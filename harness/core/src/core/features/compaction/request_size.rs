@@ -63,10 +63,14 @@ pub(crate) fn model_input_reaches_compaction_threshold(
 /// replaces them with its summary instead, but only when the images it keeps
 /// (the carried user messages and the messages after the last reply) are
 /// within the limit: otherwise it could not meet the limit, and the next
-/// request would compact again. Those requests keep the notes.
+/// request would compact again. Those requests keep the notes, and so do the
+/// ones of a projection that manages the context: it may have left the images
+/// out already, and a compaction would throw away what it works with.
 pub(crate) fn model_input_exceeds_image_limit(state: &HarnessState) -> Result<bool, CoreError> {
     let settings = &state.config().settings;
-    if CompactionLimits::from_settings(&settings.context).is_none() {
+    if CompactionLimits::from_settings(&settings.context).is_none()
+        || (settings.context.requests_projected && state.compaction_held)
+    {
         return Ok(false);
     }
     let delivery = settings.context.effective_image_delivery().agent;

@@ -8,21 +8,28 @@
 ## Decision
 
 Vibe loads Python modules from `~/.vibe/extensions` into the app server and gives
-them one narrow API, `vibe.extensions`. `vibe/app_server/_extension_host.py` is the
-only module that knows both the API and the Runtime. Its contract is
+them one narrow API, `vibe.extensions`. Only the `_extension_*` modules of
+`vibe/app_server`, and Vibe's own `/login` in `_account_commands.py`, know both the API
+and the app server or the Runtime. Its contract is
 [docs/extensions.md](../extensions.md).
 
 - **Existing seams.** Events are the Runtime's hook points, tools are provided
   tools. The one new Runtime seam is the *context projection*: a callable that
   answers a request's messages with edits. It takes and returns plain data, and
-  the Runtime does not know who supplies it.
+  the Runtime does not know who supplies it. The target runtime has neither the hooks
+  nor the projection; Vibe reports the extensions that need them as config issues.
 - **History stays whole.** An extension edits requests, never the stored history.
   Rewind, fork, export and compaction keep working on all messages.
 - **State is pinned, not synchronized.** Entries are kept beside the session, as
   the goal is, and each names the message or tool call it belongs to. Nothing has to
-  tell an extension about a rewind or a fork.
+  tell an extension about a rewind or a fork. The names come from the history, not from
+  the request that extensions before it edited.
 - **User folder only.** An extension has all of Vibe's rights. Trusting a project
-  to configure Vibe is not consent to run its code in this process.
+  to configure Vibe is not consent to run its code in this process. `[extensions]` is
+  therefore read from the user's `config.toml` alone and not from the layers of
+  [0005](0005-layered-configuration.md), managed configuration included.
+- **Tools run unasked.** An exception to [0004](0004-typed-permissioned-tools.md): an
+  extension can do all its tools do without a call, so a question would protect nothing.
 - **Faults stay local.** A module that does not load is reported and left out. A
   handler that fails is passed over, except a `tool_call` check, which refuses.
 - **The user keeps the last word.** An extension can send the model messages, but only

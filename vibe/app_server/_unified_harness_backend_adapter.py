@@ -8388,10 +8388,17 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                     exc_info=True,
                 )
 
+    async def extensions_reloaded(self, by: str) -> None:
+        """Every session this Host holds but ``by`` takes the new extensions."""
+        await self._reload_config_files(besides=by)
+
     async def reload_config_files(self) -> None:
         """Every session this Host holds re-reads the config files."""
+        await self._reload_config_files()
+
+    async def _reload_config_files(self, *, besides: str | None = None) -> None:
         for adapter in tuple(self._adapters.values()):
-            if adapter._closed:
+            if adapter._closed or adapter.session_id == besides:
                 continue
             try:
                 await adapter.reload_config_files()
@@ -9571,6 +9578,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
                 session_id, storage_root
             ),
             config_rules_revoked=self._open_sessions.config_rules_revoked,
+            extensions_reloaded=self._open_sessions.extensions_reloaded,
             host_suppresses_open_url=self._host_suppresses_open_url,
             stored_metadata=stored_metadata,
         )
@@ -9960,12 +9968,12 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
 
     def _extension_facts(self, session_id: str) -> ExtensionSessionFacts | None:
         adapter = self._adapter_of(session_id)
-        if adapter is None:
+        # What still runs in a session that closes must not begin it anew.
+        if adapter is None or adapter._closed:
             return None
         return ExtensionSessionFacts(
             storage_root=adapter._storage_root,
-            persistent=adapter._persists_to_disk(),
-            cwd=adapter._cwd_path(),
+            persistent=adapter._persists_to_disk,
             root_session_id=adapter.session_id,
             control=adapter._extension_messages.on_this_loop(),
             display=adapter._extension_display.on_this_loop(),
@@ -14335,6 +14343,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         first_session_id: Callable[[str], Awaitable[str]] | None = None,
         config_rules_revoked: Callable[[Sequence[SavedGrant]], Awaitable[None]]
         | None = None,
+        extensions_reloaded: Callable[[str], Awaitable[None]] | None = None,
         host_suppresses_open_url: Callable[[], bool] | None = None,
         stored_metadata: SessionMetadata | None | EllipsisType = ...,
     ) -> None:
@@ -14350,6 +14359,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         # Has every open session stop allowing rules this one revoked from the
         # config files.
         self._config_rules_revoked = config_rules_revoked
+        self._extensions_reloaded = extensions_reloaded
         # With the Session API, commands, events and reads go through it, and
         # the Runtime session above serves what the API has no procedure for.
         # Without it, everything goes to the Runtime session directly.
@@ -18182,6 +18192,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         self._require_idle()
         await self._converge(strict=True)
         await self._rebind_unpromoted_agent_types(was_ephemeral=was_ephemeral)
+        if self._extensions_reloaded is not None and context.extensions.active:
+            await self._extensions_reloaded(self.session_id)
         if failed is not None:
             raise failed
         return SessionBackendResult(
@@ -28750,8 +28762,8 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._closed = True
         finally:
             self._closing -= 1
-        await self._context.extensions.end_session(self.session_id)
         try:
+            await self._context.extensions.end_session(self.session_id)
             running = getattr(self, "_running", None)
             if (
                 running is not None

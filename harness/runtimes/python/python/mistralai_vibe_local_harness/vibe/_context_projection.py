@@ -66,9 +66,14 @@ class ContextProjectionRequest:
     cwd: str
     # Filled per projection: each one sees the edits of those before it.
     messages: Sequence[JsonValue] = ()
+    # The messages before any edit, and for each its index in ``messages``: that of
+    # what took its place, if it was replaced.
+    history: Sequence[JsonValue] = ()
+    indexes: Sequence[int] = ()
 
 
-# Answers ``{"edits": [...], "notices": [...], "hold_compaction": bool}``.
+# Answers ``{"edits": [...], "notices": [...], "hold_compaction": bool}``, and
+# ``"failed": True`` for a failure it handled, and told, itself.
 type ContextProjection = Callable[
     [ContextProjectionRequest], Awaitable[Mapping[str, object]]
 ]
@@ -142,6 +147,8 @@ class _Answer(BaseModel):
     # The projection keeps the context small itself. Core then does not compact at
     # its threshold, only when the provider refuses a request as too long.
     hold_compaction: bool = False
+    # Counts as a failure of the projection, without a word to the user.
+    failed: bool = False
 
 
 def describe_messages(messages: Sequence[RustMessage]) -> list[JsonValue]:
@@ -216,6 +223,13 @@ def apply_context_edits(
     calls and results do not pair up, so a replaced range must hold a tool call
     together with all its results.
     """
+    return _edit(messages, answer)[0]
+
+
+def _edit(
+    messages: Sequence[RustMessage], answer: _Answer
+) -> tuple[list[RustMessage], list[int]]:
+    """The edited messages, and where each of ``messages`` is among them."""
     edits = answer.edits
     edited = list(messages)
     replaced: dict[int, _ReplaceEdit] = {}
@@ -244,14 +258,16 @@ def apply_context_edits(
         edited[edit.index] = _edited_message(edited[edit.index], edit)
 
     result: list[RustMessage] = []
+    moved: list[int] = []
     for index, message in enumerate(edited):
         result.extend(inserted.get(index, ()))
         if (replacement := replaced.get(index)) is not None:
             result.append(_context_message(replacement.text))
         elif index not in covered:
             result.append(message)
+        moved.append(len(result) - 1)
     result.extend(inserted.get(len(edited), ()))
-    return result
+    return result, moved
 
 
 def _context_message(text: str) -> RustUserMessage:
@@ -350,7 +366,8 @@ def _edited_reply(message: RustAssistantMessage, edit: _ReplyEdit) -> RustMessag
         content.append(part)
     if text and not has_text:
         content.append(RustTextContentBlock(text=text))
-    if not content:
+    if all(isinstance(part, RustReasoningPart) for part in content):
+        # Providers refuse a reply of reasoning alone too.
         raise ContextEditError(f"message {edit.index} would be empty")
     return message.model_copy(update={"content": content})
 
@@ -394,6 +411,8 @@ class ContextProjector:
             self._failures.clear()
         told: list[ContextProjectionNotice] = []
         holds = False
+        history = describe_messages(messages)
+        indexes = list(range(len(messages)))
         for name, projection in self._projections(request.session_id):
             failures = self._failures.get(name, 0)
             if failures >= _MAX_FAILURES_PER_TURN:
@@ -401,10 +420,16 @@ class ContextProjector:
             try:
                 async with asyncio.timeout(_TIMEOUT_S):
                     raw = await projection(
-                        replace(request, messages=describe_messages(messages))
+                        replace(
+                            request,
+                            messages=describe_messages(messages),
+                            history=history,
+                            indexes=indexes,
+                        )
                     )
                 answer = read_context_answer(raw)
-                messages = apply_context_edits(messages, answer)
+                messages, moved = _edit(messages, answer)
+                indexes = [moved[index] for index in indexes]
             # The embedder's code can raise anything, and none of it may cost
             # the user the model call.
             except Exception as error:
@@ -424,6 +449,9 @@ class ContextProjector:
                     ContextProjectionNotice(name, notice, "ok")
                     for notice in answer.notices
                 )
+                if answer.failed:
+                    self._failures[name] = failures + 1
+                    continue
                 self._failures.pop(name, None)
                 # Only of one that worked: a failing one keeps nothing small.
                 holds = holds or answer.hold_compaction

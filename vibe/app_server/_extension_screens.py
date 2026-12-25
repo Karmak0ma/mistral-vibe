@@ -74,6 +74,13 @@ def clean(text: str) -> str:
     return "".join(filter(str.isprintable, line))
 
 
+def sound(text: str) -> str:
+    """``text`` without half a character, as in the name of a file that is not
+    UTF-8: a client cannot read the JSON of one.
+    """
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def _style(style: str) -> str:
     words = style.split()
     for index, word in enumerate(words):
@@ -107,7 +114,7 @@ def row_views(rows: Iterable[Row], limit: int) -> list[ExtensionRowView]:
                         left=_spans(row.text),
                         right=_spans(row.right),
                         selected=row.selected,
-                        command=row.command,
+                        command=None if row.command is None else sound(row.command),
                     )
                 )
             case Meter():
@@ -140,14 +147,14 @@ def _card_rows(rows: Iterable[CardRow]) -> list[ExtensionCardRowView]:
         match row:
             case Markdown():
                 views.append(
-                    ExtensionMarkdownView(text=row.text[:_MAX_CARD_TEXT_CHARS])
+                    ExtensionMarkdownView(text=sound(row.text[:_MAX_CARD_TEXT_CHARS]))
                 )
             case Diff():
                 views.append(
                     ExtensionDiffView(
-                        old=row.old[:_MAX_CARD_TEXT_CHARS],
-                        new=row.new[:_MAX_CARD_TEXT_CHARS],
-                        path=row.path,
+                        old=sound(row.old[:_MAX_CARD_TEXT_CHARS]),
+                        new=sound(row.new[:_MAX_CARD_TEXT_CHARS]),
+                        path=sound(row.path),
                         start_line=row.start_line,
                     )
                 )

@@ -21,7 +21,13 @@ from typing import Final
 from uuid import uuid4
 
 from vibe.app_server._extension_cards import SavedCards
-from vibe.app_server._extension_screens import OpenScreen, card_view, clean, row_views
+from vibe.app_server._extension_screens import (
+    OpenScreen,
+    card_view,
+    clean,
+    row_views,
+    sound,
+)
 from vibe.app_server.protocol import (
     ExtensionCardChange,
     ExtensionCardView,
@@ -157,17 +163,19 @@ class ExtensionUI:
         if not title.strip():
             raise ValueError("a dialog needs a title")
         answered: Future[T] = Future()
+        # What the user sees of each option.
+        shown = {sound(option): option for option in options or ()}
 
         def answer(raw: str | None) -> None:
             if not answered.done():
-                answered.set_result(read(raw))
+                answered.set_result(read(raw if raw is None else shown.get(raw, raw)))
 
         view = ExtensionDialogView(
             id=str(uuid4()),
             extension=self.extension,
-            title=title,
-            detail=detail,
-            options=options,
+            title=sound(title),
+            detail=sound(detail),
+            options=None if options is None else list(shown),
         )
         self._display.call(self._open, _Open(view, answer, RUN.get()), answered)
         return Dialog(answered)
@@ -222,6 +230,8 @@ class ExtensionUI:
 
     def close(self) -> None:
         """The extension is gone from the session, and what it shows with it."""
+        if self._closed:
+            return
         self._closed = True
         self.status = None
         self.panel = None
@@ -241,7 +251,7 @@ class ExtensionDisplay:
         notify: Callable[[ExtensionUiState], Awaitable[None]],
         folder: Callable[[], Path | None],
     ) -> None:
-        # Not the ID itself: a compaction changes it.
+        # Not the ID itself: a session can get another one.
         self._session_id = session_id
         self._notify = notify
         self._loop: asyncio.AbstractEventLoop | None = None

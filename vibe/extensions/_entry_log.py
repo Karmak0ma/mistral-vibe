@@ -14,11 +14,14 @@ not shown. So a rewind hides what was decided after it, a copy of the file is
 right for a fork, and neither has to be reported here.
 
 A compaction rebuilds the history, so it hides every entry written before it.
+
+The history counts, not what is sent of it: the edits of another extension change
+neither the names nor which entries are shown.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
 import json
@@ -75,23 +78,37 @@ def _callers(messages: Sequence[Message]) -> dict[str, int]:
 class EntryLog:
     """The entries of one session, in a JSON Lines file that is only appended to."""
 
-    def __init__(self, path: Path | None) -> None:
-        """Read ``path``; None keeps the entries in memory."""
-        self._path = path
+    def __init__(self, path: Path | Callable[[], Path | None] | None) -> None:
+        """Read ``path``; None keeps the entries in memory.
+
+        Asked for at each write if it is a function: a new session has no folder
+        until its first turn, and then the log is written from its beginning.
+        """
+        self._path: Callable[[], Path | None] = path if callable(path) else lambda: path
         # Tools and commands of one session run at the same time.
         self._lock = threading.RLock()
         self._stored: list[dict[str, Any]] = []
         self._seen: dict[str, float] = {}
         self._names: list[str] = []
+        # The messages shown last by the host, as they are sent, and as they are in
+        # the history with the index each one has among those sent.
+        self._sent: Sequence[Message] = ()
+        self._history: Sequence[Message] = ()
+        self._indexes: Sequence[int] = ()
+        # The entries that can be pinned to each message sent, and where they are.
+        self._pins: list[str | None] = []
+        self._places: dict[str, int] = {}
         self._callers: dict[str, int] = {}
         self._running: set[str] = set()
         # Set when a process died in the middle of a line: the next line must
         # not be glued to it.
         self._torn = False
-        if path is None:
+        # What no file has yet.
+        self._unsaved: list[Mapping[str, Any]] = []
+        if (file := self._path()) is None:
             return
         try:
-            text = path.read_text("utf-8", "replace")
+            text = file.read_text("utf-8", "replace")
         except FileNotFoundError:
             return
         self._torn = bool(text) and not text.endswith("\n")
@@ -107,18 +124,59 @@ class EntryLog:
             elif "data" in item:
                 self._stored.append(item)
 
-    def show(self, messages: Sequence[Message]) -> None:
-        """Take ``messages`` as the conversation from now on."""
+    def show(
+        self,
+        messages: Sequence[Message],
+        history: Sequence[Message] | None = None,
+        indexes: Sequence[int] = (),
+    ) -> None:
+        """Take ``messages`` as the conversation from now on.
+
+        When others edited them, ``history`` has them as they were, and ``indexes``
+        which of ``messages`` holds each one now.
+        """
         with self._lock:
-            self._names = message_names(messages)
-            self._callers = _callers(messages)
+            if history is not None:
+                self._sent, self._history, self._indexes = messages, history, indexes
+            elif messages == self._sent[: len(messages)]:
+                # The first of those shown last: they are still the edited ones.
+                kept = sum(index < len(messages) for index in self._indexes)
+                history = self._history[:kept]
+                indexes = self._indexes[:kept]
+            else:
+                history, indexes = messages, range(len(messages))
+            self._name(messages, history, indexes)
             # A request is only made once every tool call has ended. A call that
             # these messages do not have was rewound: its entries must not stay.
             self._running.clear()
             now = time.time()
-            unseen = [name for name in self._names if name not in self._seen]
+            named = dict.fromkeys([*self._places, *self._names])
+            unseen = [name for name in named if name not in self._seen]
             self._seen.update(dict.fromkeys(unseen, now))
             self._write([{"seen": name, "at": now} for name in unseen])
+
+    def _name(
+        self,
+        messages: Sequence[Message],
+        history: Sequence[Message],
+        indexes: Sequence[int],
+    ) -> None:
+        names = message_names(history)
+        self._places = dict(zip(names, indexes, strict=True))
+        self._callers = {
+            call: indexes[index] for call, index in _callers(history).items()
+        }
+        held = {index: name for name, index in self._places.items()}
+        self._names, self._pins = [], []
+        pin: str | None = None
+        for index, message in enumerate(messages):
+            pin = held.get(index, pin)
+            self._pins.append(pin)
+            # One that an extension inserted is in no history. It is named only
+            # to be told from the others.
+            text = json.dumps([pin, index, message], sort_keys=True)
+            added = f"added-{hashlib.sha256(text.encode()).hexdigest()[:32]}"
+            self._names.append(held.get(index, added))
 
     @property
     def names(self) -> Sequence[str]:
@@ -128,24 +186,30 @@ class EntryLog:
     def entries(self) -> list[Entry]:
         """The entries that belong to the conversation, in its order."""
         with self._lock:
-            return self._belonging(self._names, self._callers, self._running)
+            return self._belonging(
+                self._places, self._callers, self._running, len(self._names) - 1
+            )
 
     def view(self, messages: Sequence[Message]) -> list[Entry]:
         """The entries that belong to ``messages``. Changes and stores nothing."""
         with self._lock:
-            return self._belonging(message_names(messages), _callers(messages), set())
+            places = {name: i for i, name in enumerate(message_names(messages))}
+            return self._belonging(places, _callers(messages), set(), 0)
 
     def _belonging(
-        self, names: Sequence[str], callers: Mapping[str, int], running: set[str]
+        self,
+        places: Mapping[str, int],
+        callers: Mapping[str, int],
+        running: set[str],
+        last: int,
     ) -> list[Entry]:
-        places = {name: index for index, name in enumerate(names)}
         shown: list[Entry] = []
         for item in self._stored:
             call = item.get("call")
             if call is None:
                 index = places.get(item["after"])
             elif call in running:
-                index = len(names) - 1
+                index = last
             else:
                 index = callers.get(call)
             if index is not None:
@@ -167,8 +231,8 @@ class EntryLog:
                 item["call"] = call_id
                 if call_id not in self._callers:
                     self._running.add(call_id)
-            elif self._names:
-                item["after"] = self._names[-1 if after is None else after]
+            elif self._pins and (pin := self._pins[-1 if after is None else after]):
+                item["after"] = pin
             else:
                 raise ValueError("an entry needs a conversation to belong to")
             self._stored.append(item)
@@ -179,16 +243,19 @@ class EntryLog:
         return self._seen[self._names[index]]
 
     def _write(self, items: Sequence[Mapping[str, Any]]) -> None:
-        if self._path is None or not items:
+        self._unsaved.extend(items)
+        path = self._path()
+        if path is None or not self._unsaved:
             return
-        lines = "".join(json.dumps(item) + "\n" for item in items)
+        lines = "".join(json.dumps(item) + "\n" for item in self._unsaved)
         if self._torn:
             lines = "\n" + lines
-            self._torn = False
-        self._path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         # Entries hold what the conversation held: only the user may read them.
-        handle = os.open(self._path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        handle = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
             os.write(handle, lines.encode())
         finally:
             os.close(handle)
+        self._torn = False
+        self._unsaved.clear()

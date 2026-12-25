@@ -53,9 +53,12 @@ configuration again and pushes it into the open session. Extensions join it:
 
 1. Load the extension files again under new module names. If one fails, keep the
    old version of that extension running and report the error.
-2. Call `session_end` on the old extensions, with `reason="reload"`.
-3. Swap the list inside the existing `ExtensionHost`, which every session holds.
-4. Let the existing reload push the new tool groups and commands.
+2. Swap the list inside the existing `ExtensionHost`, which every session holds. First,
+   so that nothing starts work in a session for an extension that is about to go.
+3. Call `session_end` on the old extensions, with `reason="reload"`, and then
+   `session_start` on the new ones.
+4. Let the existing reload push the new tool groups and commands. The other open
+   sessions do the same, at the end of their turn if one runs.
 
 Hook handlers and context projections are registered once with the Host. They must
 therefore be **fixed dispatchers**, one for each event, that look the extensions up

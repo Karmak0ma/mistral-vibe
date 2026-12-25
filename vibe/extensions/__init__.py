@@ -256,6 +256,8 @@ class SessionControl(Protocol):
     @property
     def interactive(self) -> bool: ...
     @property
+    def cwd(self) -> Path: ...
+    @property
     def approval_policy(self) -> str: ...
     @property
     def model(self) -> str: ...
@@ -277,7 +279,6 @@ class SessionContext:
     """The session a handler runs for."""
 
     session_id: str
-    cwd: Path
     is_subagent: bool
     # Free for the extension to use; dropped when the session closes.
     state: dict[str, Any]
@@ -298,6 +299,11 @@ class SessionContext:
     def interactive(self) -> bool:
         """False in ``vibe -p``, which ends with its turn and where nobody answers."""
         return self.control.interactive
+
+    @property
+    def cwd(self) -> Path:
+        """The folder the session works in now: it can move to a worktree."""
+        return self.control.cwd
 
     @property
     def approval_policy(self) -> str:

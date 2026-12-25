@@ -128,6 +128,10 @@ class ExtensionMessages(SessionFollowerConsumer):
         return self._adapter._scheduled_loops_enabled
 
     @property
+    def cwd(self) -> Path:
+        return self._adapter._cwd_path()
+
+    @property
     def approval_policy(self) -> str:
         _, policy = self._adapter._active_selection_names()
         return policy or ""
@@ -285,7 +289,7 @@ class ExtensionMessages(SessionFollowerConsumer):
         if turn_id is not None:
             # A turn that is being interrupted would take the message and end.
             # Past the limit, it has to end before the message can be left.
-            if turn_id == self._interrupted_turn or self._spent(self._joined):
+            if turn_id == self._interrupted_turn or await self._joined_enough():
                 return False
             joined = await self._join(turn_id, content)
             self._joined += joined
@@ -368,6 +372,13 @@ class ExtensionMessages(SessionFollowerConsumer):
         if self._spent(turns + self._joined):
             return f"extensions sent it {self._limit} since your last message"
         return None
+
+    async def _joined_enough(self) -> bool:
+        if not self._limit:
+            return False
+        # Without a message of the user's in reach, what joined is all there is.
+        turns = await self._adapter._wake_entry.wake_turns() or 0
+        return self._spent(turns + self._joined)
 
     @property
     def _limit(self) -> int:

@@ -553,6 +553,73 @@ fn a_request_over_the_image_limit_compacts_first() {
 }
 
 ///
+/// *Prepare*: The same, with projected requests whose Runtime holds
+/// compaction, as it does until its first answer says otherwise.
+/// *Do*: Queue a turn with one more image, complete it without holding
+/// compaction any more, and queue another turn.
+/// *Assert*: Core sends the first request without compacting, within the limit
+/// and with the oldest images as notes. The second one compacts first.
+///
+#[test]
+fn a_held_compaction_is_not_started_by_the_image_limit() {
+    // Prepare
+    let input = images_input(1);
+    let mut config = image_limited_config();
+    config.settings.context.requests_projected = true;
+    let mut runtime = SynchronousRuntime::new_with_history(config, screenshot_history(9));
+
+    // Do
+    let request = queue_images_turn(
+        &mut runtime,
+        "turn-held",
+        &input,
+        running("turn-held").dispatch(llm_call(0)),
+    );
+    let result = json!({
+        "parts": [{"type": "text", "text": "seen"}],
+        "finish_reason": "stop",
+        "usage": {
+            "input_tokens": 1_000,
+            "output_tokens": 10,
+            "total_tokens": 1_010,
+            "cached_input_tokens": 0,
+            "cache_write_tokens": 0,
+            "reasoning_tokens": 0,
+        },
+    });
+    runtime.apply(
+        json!({
+            "type": "completion_succeeded",
+            "action_id": action_id(&request),
+            "result": result,
+        }),
+        completed("turn-held", vec![json!({"type": "text", "text": "seen"})])
+            .observe(json!({
+                "type": "assistant_message_committed",
+                "turn_id": "turn-held",
+                "action_id": action_id(&request),
+                "candidate": {
+                    "message": {"role": "assistant", "content": result["parts"]},
+                    "finish_reason": "stop",
+                    "usage": result["usage"],
+                },
+            }))
+            .observe(turn_completed("turn-held", "seen")),
+    );
+    let released = queue_images_turn(
+        &mut runtime,
+        "turn-released",
+        &input,
+        running("turn-released").dispatch(compaction_call("automatic", 0, 1)),
+    );
+
+    // Assert
+    assert!(request_images(&request) <= IMAGE_LIMIT as usize);
+    assert!(has_omitted_image_note(&request));
+    assert!(request_images(&released) <= IMAGE_LIMIT as usize);
+}
+
+///
 /// *Prepare*: Automatic compaction and a limit of 8 images; history holds 7
 /// tool screenshots.
 /// *Do*: Queue a turn with one more image.

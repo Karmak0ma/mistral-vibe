@@ -38,6 +38,7 @@ import importlib
 import importlib.util
 import inspect
 import itertools
+import json
 import os
 from pathlib import Path
 import re
@@ -79,6 +80,7 @@ from vibe.extensions import (
     SessionControl,
     SessionEndEvent,
     SessionStartEvent,
+    Tool,
     ToolCallEvent,
     ToolError,
     ToolInvocation,
@@ -100,6 +102,7 @@ if TYPE_CHECKING:
         RustPreAgentTurnHookResult,
         RustPreToolCallHookInput,
         RustPreToolCallHookResult,
+        RustProvidedToolDefinition,
         RustToolGroupDefinition,
     )
     from mistralai_vibe_local_harness.vibe import (
@@ -145,8 +148,8 @@ class ExtensionSessionFacts:
     """What the host asks of a session it runs extensions for."""
 
     storage_root: str
-    persistent: bool
-    cwd: Path
+    # Whether the session is saved. A new one is from its first turn on.
+    persistent: Callable[[], bool]
     # The session's own ID, or for a subagent the one it runs under.
     root_session_id: str
     control: SessionControl
@@ -273,7 +276,7 @@ class ExtensionHost:
             async with running.lock:
                 await _start(running)
         except _FAULTS as error:
-            running.notices.append(str(error))
+            _tell(running, error)
 
     @property
     def active(self) -> bool:
@@ -311,6 +314,22 @@ class ExtensionHost:
         """Whether an extension brings subagents in place of Vibe's own."""
         return any(api.replaces_subagents for api in self._extensions.values())
 
+    def target_runtime_issues(self) -> list[ConfigIssue]:
+        """What the target runtime leaves out: it runs no hook of an extension and
+        edits no request.
+        """
+        missing = {"context", *_HOOK_POINTS}
+        return [
+            ConfigIssue(
+                file=str(self._home / "config.toml") if self._home else "",
+                message=f"The extension {api.name} does not work with"
+                " experimental_target_runtime, which does not report"
+                f" {', '.join(sorted(events))} to extensions",
+            )
+            for api in self._extensions.values()
+            if (events := missing & api.handlers.keys())
+        ]
+
     def _handles(self, event: str) -> bool:
         return any(event in api.handlers for api in self._extensions.values())
 
@@ -323,20 +342,10 @@ class ExtensionHost:
         ]
 
     def tool_groups(self) -> list[RustToolGroupDefinition]:
-        from mistralai_vibe_local_harness.protocol import (
-            RustProvidedToolDefinition,
-            RustToolGroupDefinition,
-        )
+        from mistralai_vibe_local_harness.protocol import RustToolGroupDefinition
 
         tools = [
-            RustProvidedToolDefinition(
-                # Core refuses the whole configuration over a tool named like a
-                # built-in, and an author cannot know them all.
-                name=f"{api.name}__{tool.name}",
-                description=tool.description,
-                input_schema=dict(tool.input_schema),
-                exposure="direct",
-            )
+            _definition(api, tool)
             for api in self._extensions.values()
             for tool in api.tools.values()
         ]
@@ -404,6 +413,9 @@ class ExtensionHost:
                     raise _HandlerError(f"{api.name}: /{name} gave no CommandResult")
             except _FAULTS as error:
                 result = CommandResult(text=str(error))
+            if api.name != ACCOUNTS:
+                # Signing in and out is for Vibe's own commands.
+                result = replace(result, then=None)
             text = "\n".join(filter(None, [*notices, result.text]))
             return replace(result, text=text)
         return None
@@ -411,15 +423,19 @@ class ExtensionHost:
     def projections(self, session_id: str) -> list[tuple[str, ContextProjection]]:
         """One for each extension: they also carry its notices to the user."""
 
-        def of(api: ExtensionAPI) -> ContextProjection:
+        def of(name: str) -> ContextProjection:
             async def project(request: ContextProjectionRequest) -> dict[str, object]:
-                return await self._project(api, request)
+                # By name: a reload may come between two of them.
+                api = self._extensions.get(name)
+                return (
+                    {"edits": []} if api is None else await self._project(api, request)
+                )
 
             return project
 
         return [
-            (name, of(api))
-            for name, api in self._extensions.items()
+            (name, of(name))
+            for name in self._extensions
             # It has commands only: nothing to say at a model call.
             if name != ACCOUNTS
         ]
@@ -429,7 +445,11 @@ class ExtensionHost:
     ) -> dict[str, object]:
         running = self._open(request.session_id, api)
         messages = cast("list[Message]", request.messages)
-        running.context.entries.show(messages)
+        running.context.entries.show(
+            messages,
+            cast("list[Message]", request.history) or messages,
+            request.indexes or range(len(messages)),
+        )
         event = ContextEvent(
             messages=messages,
             purpose=request.purpose,
@@ -439,17 +459,29 @@ class ExtensionHost:
             context_window=request.context_window,
             context_tokens=request.context_tokens,
         )
-        edits: list[Mapping[str, Any]] = []
-        hold_compaction = False
-        for handler in api.handlers.get("context", ()):
-            answer = await self._ask(running, handler, event, EditMessages)
-            if answer is not None:
-                edits.extend(answer.edits)
-                hold_compaction = hold_compaction or answer.hold_compaction
-        if request.purpose == "agent":
-            running.ui.hold_compaction(hold_compaction)
+        answer = EditMessages([])
+        failed = True
+        try:
+            # There is one at most, or none.
+            for handler in api.handlers.get("context", ()):
+                given = await self._handle(running, handler, event)
+                _check(api, given, EditMessages)
+                answer = given or answer
+            failed = False
+        except _FAULTS as error:
+            _tell(running, error)
+        finally:
+            # Also when the Runtime stopped waiting: the request goes without it.
+            if request.purpose == "agent":
+                running.ui.hold_compaction(answer.hold_compaction and not failed)
         notices, running.notices[:] = list(running.notices), []
-        return {"edits": edits, "notices": notices, "hold_compaction": hold_compaction}
+        return {
+            "edits": list(answer.edits),
+            "notices": notices,
+            "hold_compaction": answer.hold_compaction,
+            # The Runtime lets one that keeps failing rest.
+            "failed": failed,
+        }
 
     def holds_compaction(self, session_id: str) -> bool:
         """Whether an extension keeps Vibe from compacting this session by itself."""
@@ -460,6 +492,11 @@ class ExtensionHost:
 
     async def end_session(self, root_session_id: str) -> None:
         """End a session and the subagents that ran under it."""
+        for session in list(self._sessions.values()):
+            if session.root_session_id == root_session_id:
+                for each in session.running.values():
+                    # First: nothing below may wait for an answer.
+                    each.ui.close()
         # `vibe -p` closes right after its turn, whose end is news until then.
         if settling := self._settling.get(root_session_id):
             await asyncio.gather(*settling)
@@ -470,9 +507,6 @@ class ExtensionHost:
         ]
         sessions = [self._sessions.pop(session_id) for session_id in ended]
         running = [each for session in sessions for each in session.running.values()]
-        for each in running:
-            # First: a session_end handler must not wait for an answer.
-            each.ui.close()
         await self._end(running, SessionEndEvent("closed"))
 
     def turn_settled(self, session_id: str, event: TurnSettledEvent) -> None:
@@ -563,9 +597,14 @@ class ExtensionHost:
     def _handlers(
         self, session_id: str, event: str
     ) -> Iterator[tuple[_Running, Callable[..., Any]]]:
-        for api in self._extensions.values():
-            for handler in api.handlers.get(event, ()):
-                yield self._open(session_id, api), handler
+        for name in list(self._extensions):
+            # The one that is there now: a reload may come between two handlers.
+            api = self._extensions.get(name)
+            if api is None or not (handlers := api.handlers.get(event)):
+                continue
+            running = self._open(session_id, api)
+            for handler in list(handlers):
+                yield running, handler
 
     async def _on_input(
         self, hook_input: RustPreAgentTurnHookInput, hook: HookContext
@@ -659,8 +698,17 @@ class ExtensionHost:
             answer = await self._ask(running, handler, event, ReplaceText)
             if answer is None:
                 continue
-            content = _with_text(result.content, answer.text)
-            result = result.model_copy(update={"content": content})
+            # Not only the text: a program of the model reads the structured part,
+            # and a failure is told by its message.
+            update: dict[str, object] = {
+                "content": _with_text(result.content, answer.text),
+                "structured_content": None,
+            }
+            if failure is not None:
+                update["error"] = failure.error.model_copy(
+                    update={"message": answer.text, "details": None}
+                )
+            result = result.model_copy(update=update)
         return RustPostToolCallHookResult(
             output=RustPostToolCallOutput(tool_result=result)
         )
@@ -686,6 +734,8 @@ class ExtensionHost:
         running = None if session is None else session.running.get(api.name)
         if running is not None and running.api is api:
             return running
+        if self._extensions.get(api.name) is not api:
+            raise RuntimeError(f"extension {api.name} was replaced")
         lookups = [lookup for method in self._lookups if (lookup := method())]
         found = (lookup(session_id) for lookup in lookups)
         facts = next((facts for facts in found if facts is not None), None)
@@ -697,14 +747,13 @@ class ExtensionHost:
         if entries is None:
             folder = unified_session_dir(facts.storage_root, session_id)
             path = folder / STATE_DIRNAME / f"{api.name}.jsonl"
-            entries = EntryLog(path if facts.persistent else None)
+            entries = EntryLog(lambda: path if facts.persistent() else None)
             session.entries[api.name] = entries
         notices: list[str] = []
         is_subagent = facts.root_session_id != session_id
         ui = facts.display.ui(api.name, main=not is_subagent)
         context = SessionContext(
             session_id=session_id,
-            cwd=facts.cwd,
             is_subagent=is_subagent,
             state={},
             entries=entries,
@@ -715,11 +764,7 @@ class ExtensionHost:
         )
         # Core also takes it that way until the first answer tells.
         ui.hold_compaction(bool(api.handlers.get("context")))
-        running = _Running(api, context, ui, notices)
-        # A handler that was already on its way during a reload finishes with the
-        # old version. It must not take the place of the new one.
-        if self._extensions.get(api.name) is api:
-            session.running[api.name] = running
+        running = session.running[api.name] = _Running(api, context, ui, notices)
         return running
 
     async def _ask[T](
@@ -734,9 +779,7 @@ class ExtensionHost:
             answer = await self._handle(running, handler, event)
             _check(running.api, answer, *kinds)
         except _FAULTS as error:
-            if not running.fault_told:
-                running.fault_told = True
-                running.notices.append(str(error))
+            _tell(running, error)
             return None
         return answer
 
@@ -769,6 +812,13 @@ class ExtensionHost:
         return await _invoke(
             running.api, function, argument, context or running.context, timeout_s
         )
+
+
+def _tell(running: _Running, fault: Exception) -> None:
+    """Report a fault to the user, once in a session."""
+    if not running.fault_told:
+        running.fault_told = True
+        running.notices.append(str(fault))
 
 
 async def _start(running: _Running) -> None:
@@ -811,6 +861,12 @@ async def _invoke(
                 run.end()
     except ToolError:
         raise
+    except asyncio.CancelledError as error:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise
+        # Of a task the extension stopped and waited for: nobody stops this one.
+        raise _HandlerError(f"{api.name}: it waited for a cancelled task") from error
     # SystemExit too: from a task it would end the whole process.
     except (Exception, SystemExit) as error:
         if cap.expired():
@@ -1025,15 +1081,39 @@ def _load(name: str, source: Path, data_dir: Path) -> ExtensionAPI:
     for tool in api.tools.values():
         if not _NAME.fullmatch(tool.name):
             raise ExtensionLoadError(f"{tool.name!r} is not a tool name")
+        try:
+            json.dumps(_definition(api, tool).model_dump(mode="json"))
+        except (TypeError, ValueError) as error:
+            # Later it would keep every session from opening.
+            message = f"its tool {tool.name} is not valid: {error}"
+            raise ExtensionLoadError(message) from error
     for command in api.commands.values():
         if not _COMMAND_NAME.fullmatch(command.name):
             raise ExtensionLoadError(f"{command.name!r} is not a command name")
+        if not all(
+            isinstance(text, str)
+            for text in (command.description, command.argument_hint)
+        ):
+            raise ExtensionLoadError(f"/{command.name} needs a text as description")
         if command.shortcut and not _SHORTCUT.fullmatch(command.shortcut):
             raise ExtensionLoadError(f"{command.shortcut!r} cannot be a shortcut")
     keys = [each.shortcut for each in api.commands.values() if each.shortcut]
     if len(keys) != len(set(keys)):
         raise ExtensionLoadError("two of its commands have the same shortcut")
     return api
+
+
+def _definition(api: ExtensionAPI, tool: Tool) -> RustProvidedToolDefinition:
+    from mistralai_vibe_local_harness.protocol import RustProvidedToolDefinition
+
+    return RustProvidedToolDefinition(
+        # Core refuses the whole configuration over a tool named like a built-in,
+        # and an author cannot know them all.
+        name=f"{api.name}__{tool.name}",
+        description=tool.description,
+        input_schema=dict(tool.input_schema),
+        exposure="direct",
+    )
 
 
 def _import(module_name: str, source: Path) -> ModuleType:

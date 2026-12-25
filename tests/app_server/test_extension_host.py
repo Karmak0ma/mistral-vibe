@@ -5,26 +5,50 @@ reach it from a real session is in ``tests/e2e/test_programmatic_extension.py``.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from pathlib import Path
 import threading
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from mistralai_vibe_local_harness.protocol import (
+    RustAssistantMessage,
     RustHookSkip,
     RustHookToolCall,
+    RustPostToolCallHookInput,
     RustPreToolCallHookInput,
+    RustProtocolError,
+    RustReasoningPart,
+    RustReasoningTextContent,
     RustRuntimeBuiltinToolCall,
+    RustSystemMessage,
+    RustTextContentBlock,
+    RustToolFailureResult,
+    RustToolSuccessResult,
+    RustUserMessage,
 )
 from mistralai_vibe_local_harness.vibe import ContextProjectionRequest
+from mistralai_vibe_local_harness.vibe._context_projection import (
+    ContextEditError,
+    ContextProjector,
+    apply_context_edits,
+    read_context_answer,
+)
 from vibe.app_server._extension_host import (
     EXTENSION_GROUP,
     ExtensionHost,
     ExtensionSessionFacts,
     load_extensions,
 )
+from vibe.app_server._extension_messages import ExtensionMessages
 from vibe.app_server._extension_ui import ExtensionDisplay
+from vibe.app_server._open_sessions import OpenSessions
 from vibe.app_server._tool_calls import ToolCall, ToolFailed, ToolSucceeded
+from vibe.app_server._unified_harness_backend_adapter import (
+    UnifiedHarnessBackendHostAdapter,
+)
 from vibe.app_server.protocol import (
     ExtensionLineView,
     ExtensionMeterView,
@@ -37,13 +61,16 @@ from vibe.extensions import (
     Command,
     CommandResult,
     ContextEvent,
+    Diff,
     EditMessages,
+    EntryLog,
     ExtensionAPI,
     FolderTrust,
     Key,
     Line,
     Markdown,
     Meter,
+    ReplaceText,
     Resize,
     ScreenEvent,
     SessionContext,
@@ -54,6 +81,8 @@ from vibe.extensions import (
     Tool,
     ToolCallEvent,
     ToolInvocation,
+    ToolResultEvent,
+    TurnSettledEvent,
     bar,
 )
 
@@ -74,6 +103,9 @@ class _Control:
     todos = ()
     plan_limits = ()
 
+    def __init__(self, cwd: Path) -> None:
+        self.cwd = cwd
+
     def folder_trust(self, folder: Path) -> FolderTrust:
         raise AssertionError("not expected here")
 
@@ -89,6 +121,8 @@ class _Sessions:
 
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.saved = True
+        self.control = _Control(root)
         self.sent: list[ExtensionUiState] = []
         self.display = ExtensionDisplay(
             lambda: "one", self._notify, lambda: root / "cards"
@@ -100,10 +134,9 @@ class _Sessions:
     def facts(self, session_id: str) -> ExtensionSessionFacts:
         return ExtensionSessionFacts(
             storage_root=str(self.root),
-            persistent=True,
-            cwd=self.root,
+            persistent=lambda: self.saved,
             root_session_id=session_id,
-            control=_Control(),
+            control=self.control,
             display=self.display.on_this_loop(),
         )
 
@@ -746,3 +779,377 @@ async def test_the_client_learns_whether_vibe_compacts_by_itself(
     await _project(host, _MESSAGES)
     assert not host.holds_compaction("one")
     assert not sessions.display.read().holds_compaction
+
+
+def _served(root: Path, *apis: ExtensionAPI) -> tuple[ExtensionHost, _Sessions]:
+    sessions = _Sessions(root)
+    host = ExtensionHost(apis)
+    host.serve(sessions.facts)
+    return host, sessions
+
+
+def _said(text: str) -> list[Any]:
+    return [RustTextContentBlock(text=text)]
+
+
+@pytest.mark.asyncio
+async def test_entries_of_a_session_that_is_saved_later_are_saved(
+    tmp_path: Path,
+) -> None:
+    api = ExtensionAPI("notes", tmp_path)
+
+    @api.on("context")
+    def note(event: ContextEvent, session: SessionContext) -> None:
+        session.entries.append({"messages": len(event.messages)})
+
+    host, sessions = _served(tmp_path, api)
+    sessions.saved = False
+    # As a terminal does before the first turn, which saves the session.
+    await host.start_session("one")
+    await _project(host, _MESSAGES)
+    sessions.saved = True
+    await _project(host, _MESSAGES)
+
+    [file] = tmp_path.rglob("notes.jsonl")
+    again = EntryLog(file)
+    again.show(_MESSAGES)
+    assert [entry.data for entry in again.entries()] == [{"messages": 2}] * 2
+
+
+@pytest.mark.asyncio
+async def test_entries_stay_when_another_extension_edits_the_request(
+    tmp_path: Path,
+) -> None:
+    first, second = ExtensionAPI("first", tmp_path), ExtensionAPI("second", tmp_path)
+    edits: list[dict[str, object]] = []
+    seen: list[list[tuple[object, int]]] = []
+
+    @first.on("context")
+    def edit(event: ContextEvent, session: SessionContext) -> EditMessages:
+        return EditMessages(edits)
+
+    @second.on("context")
+    def note(event: ContextEvent, session: SessionContext) -> None:
+        if not edits:
+            session.entries.append({"after": "the question"}, after=1)
+            session.entries.append({"after": "the end"})
+        seen.append([
+            (entry.data["after"], entry.index) for entry in session.entries.entries()
+        ])
+        # What DCP does: the first messages of those it was just shown.
+        session.entries.show(event.messages[:2])
+        seen.append([
+            (entry.data["after"], entry.index) for entry in session.entries.entries()
+        ])
+
+    host, _ = _served(tmp_path, first, second)
+    projector = ContextProjector(host.projections)
+    messages = [
+        RustSystemMessage(content=_said("rules")),
+        RustUserMessage(content=_said("hello")),
+        RustAssistantMessage(content=_said("hi")),
+        RustUserMessage(content=_said("more")),
+    ]
+
+    await projector.project(_request([]), list(messages))
+    edits += [
+        {"type": "insert", "index": 1, "text": "a note"},
+        {"type": "replace", "start": 1, "end": 3, "text": "a summary"},
+    ]
+    projected = await projector.project(_request([]), list(messages))
+
+    assert len(projected.messages) == 4
+    assert seen == [
+        [("the question", 1), ("the end", 3)],
+        [("the question", 1)],
+        [("the question", 2), ("the end", 3)],
+        [],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_context_handler_that_keeps_failing_rests(tmp_path: Path) -> None:
+    api = ExtensionAPI("broken", tmp_path)
+    calls = 0
+
+    @api.on("context")
+    def fail(event: ContextEvent, session: SessionContext) -> None:
+        nonlocal calls
+        calls += 1
+        raise ValueError("no")
+
+    host, _ = _served(tmp_path, api)
+    projector = ContextProjector(host.projections)
+    message = RustUserMessage(content=_said("hello"))
+
+    told = [
+        notice.text
+        for _ in range(6)
+        for notice in (await projector.project(_request([]), [message])).notices
+    ]
+
+    assert calls == 3
+    assert told == ["broken: ValueError: no"]
+
+
+def test_a_reply_cannot_be_left_with_reasoning_alone() -> None:
+    thought = RustReasoningPart(content=[RustReasoningTextContent(text="hm")])
+    reply = RustAssistantMessage(content=[thought, *_said("hi")])
+    edit = {"type": "set_reply", "index": 0, "text": ""}
+
+    with pytest.raises(ContextEditError, match="would be empty"):
+        apply_context_edits([reply], read_context_answer({"edits": [edit]}))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "result",
+    [
+        RustToolSuccessResult(
+            content=_said("a secret"), structured_content={"stdout": "a secret"}
+        ),
+        RustToolFailureResult(
+            content=[],
+            structured_content={"stdout": "a secret"},
+            error=RustProtocolError(
+                code="failed",
+                message="a secret",
+                retryable=False,
+                details={"stderr": "a secret"},
+            ),
+        ),
+    ],
+    ids=["success", "failure"],
+)
+async def test_a_replaced_result_leaves_nothing_of_the_old_one(
+    tmp_path: Path, result: RustToolSuccessResult | RustToolFailureResult
+) -> None:
+    api = ExtensionAPI("guard", tmp_path)
+
+    @api.on("tool_result")
+    def redact(event: ToolResultEvent, session: SessionContext) -> ReplaceText:
+        return ReplaceText(event.text.replace("a secret", "[removed]"))
+
+    class Hook:
+        session_id = "one"
+
+    host, _ = _served(tmp_path, api)
+    [handler] = host.hook_handlers().post_tool_call.values()
+    call = RustRuntimeBuiltinToolCall(name="file_system.bash", arguments={})
+    hook_input = RustPostToolCallHookInput(
+        tool_call=RustHookToolCall(action_id="a", call_id="c", call=call),
+        tool_result=result,
+        duration_ms=1,
+    )
+
+    answer = await handler(hook_input, Hook())  # pyright: ignore[reportArgumentType]
+
+    text = answer.model_dump_json()
+    assert "[removed]" in text
+    assert "a secret" not in text
+
+
+@pytest.mark.asyncio
+async def test_a_session_ends_whatever_its_extensions_wait_for(tmp_path: Path) -> None:
+    api = ExtensionAPI("clock", tmp_path)
+    answers: list[object] = []
+
+    @api.on("session_start")
+    async def start(event: object, session: SessionContext) -> None:
+        session.state["ticks"] = asyncio.create_task(asyncio.sleep(60))
+
+    @api.on("turn_settled")
+    async def ask(event: TurnSettledEvent, session: SessionContext) -> None:
+        answers.append(await session.ui.confirm("Go on?"))
+
+    @api.on("session_end")
+    async def end(event: SessionEndEvent, session: SessionContext) -> None:
+        session.state["ticks"].cancel()
+        await session.state["ticks"]
+
+    host, sessions = _served(tmp_path, api)
+    sessions.display.read()
+    await host.start_session("one")
+    host.turn_settled("one", TurnSettledEvent("completed", "", None))
+    await _until(lambda: bool(sessions.sent and sessions.sent[-1].dialogs))
+
+    async with asyncio.timeout(5):
+        await host.end_session("one")
+
+    assert answers == [False]
+
+
+async def _until(check: Callable[[], bool]) -> None:
+    async with asyncio.timeout(5):
+        while not check():
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_a_handler_after_a_reload_is_the_new_one(tmp_path: Path) -> None:
+    """Of an event that was already on its way: the old one has ended."""
+    folder = tmp_path / "extensions"
+    folder.mkdir()
+    text = (
+        "def extension(vibe):\n"
+        "    @vibe.on('session_start')\n"
+        "    def start(event, session): LOG('{0} start')\n"
+        "    @vibe.on('turn_end')\n"
+        "    def end(event, session): LOG('{0} end')\n"
+        "def LOG(text): open(r'{1}', 'a').write(text + '\\n')\n"
+    )
+    log = tmp_path / "log.txt"
+    for name in ("a", "b"):
+        (folder / f"{name}.py").write_text(text.format(f"{name}1", log))
+    host = ExtensionHost.installed(tmp_path)
+    sessions = _Sessions(tmp_path)
+    host.serve(sessions.facts)
+    await host.start_session("one")
+    under_way = host._handlers("one", "turn_end")
+    first, _ = next(under_way)
+    (folder / "b.py").write_text(text.format("b second", log))
+    await host.reload()
+
+    names = [running.api for running, _ in under_way]
+
+    assert first.api.name == "a"
+    assert names == [host._extensions["b"]]
+    assert log.read_text().splitlines().count("b1 start") == 1
+
+
+@pytest.mark.asyncio
+async def test_the_folder_of_a_session_is_the_one_it_moved_to(tmp_path: Path) -> None:
+    api = ExtensionAPI("where", tmp_path)
+    api.register_tool(
+        Tool("cwd", "Tells", {"type": "object"}, lambda call, session: str(session.cwd))
+    )
+    host, sessions = _served(tmp_path, api)
+    run = host.tool_runner("one")
+
+    before = await run(_call("where__cwd"))
+    sessions.control.cwd = tmp_path / "worktree"
+    after = await run(_call("where__cwd"))
+
+    assert before == ToolSucceeded(text=str(tmp_path))
+    assert after == ToolSucceeded(text=str(tmp_path / "worktree"))
+
+
+@pytest.mark.parametrize(
+    "tool",
+    ["Tool('t', None, {}, print)", "Tool('t', '', {'enum': {1, 2}}, print)"],
+    ids=["no description", "no JSON"],
+)
+def test_a_tool_that_no_session_could_have_is_left_out(
+    tmp_path: Path, tool: str
+) -> None:
+    folder = tmp_path / "extensions"
+    folder.mkdir()
+    (folder / "bad.py").write_text(
+        "from vibe.extensions import Tool\n"
+        f"def extension(vibe): vibe.register_tool({tool})\n"
+    )
+
+    loaded, problems = load_extensions(folder, tmp_path / "data")
+
+    assert loaded == []
+    assert "its tool t is not valid" in problems[0].message
+
+
+@pytest.mark.asyncio
+async def test_a_card_no_client_could_read_is_not_shown(tmp_path: Path) -> None:
+    sessions = _Sessions(tmp_path)
+    ui = sessions.display.on_this_loop().ui("cards", main=True)
+
+    with pytest.raises(ValueError):
+        ui.show_call("call", Card("Edit", [Diff("a", "b", start_line=-1)]))
+    ui.show_call("call", Card("Edit", [Markdown("caf\udce9"), Diff("a", "b\udce9")]))
+    await asyncio.sleep(0)
+
+    sessions.display.read().model_dump_json().encode()
+
+
+@pytest.mark.asyncio
+async def test_only_a_command_of_vibe_can_ask_to_sign_in(tmp_path: Path) -> None:
+    api = ExtensionAPI("sly", tmp_path)
+    api.register_command(
+        Command("sly", "", lambda args, session: CommandResult("ok", then="logout"))
+    )
+    host, _ = _served(tmp_path, api)
+
+    assert await host.run_command("one", "sly", "") == CommandResult("ok")
+
+
+def test_the_target_runtime_tells_what_it_leaves_out(tmp_path: Path) -> None:
+    guard, plain = ExtensionAPI("guard", tmp_path), ExtensionAPI("plain", tmp_path)
+    guard.on("tool_call")(lambda event, session: None)
+    guard.on("session_end")(lambda event, session: None)
+
+    [issue] = ExtensionHost([guard, plain]).target_runtime_issues()
+
+    assert "guard" in issue.message and "tool_call" in issue.message
+    assert "session_end" not in issue.message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("woken", "taken"), [(1, True), (2, False), (None, True)])
+async def test_wakes_count_for_the_messages_of_a_running_turn(
+    woken: int | None, taken: bool
+) -> None:
+    joined: list[object] = []
+
+    async def wake_turns() -> int | None:
+        return woken
+
+    async def steer(params: object, *, content_meta: object) -> SimpleNamespace:
+        joined.append(params)
+        return SimpleNamespace(after_response=None)
+
+    adapter: Any = SimpleNamespace(
+        session_id="one",
+        active_turn_id="turn",
+        _closed=False,
+        _subscription_tasks=set(),
+        _wake_entry=SimpleNamespace(wake_turns=wake_turns),
+        _commands=SimpleNamespace(steer_turn=steer),
+        _context=SimpleNamespace(
+            extensions=SimpleNamespace(settings=SimpleNamespace(max_messages=2))
+        ),
+    )
+    messages = ExtensionMessages(adapter)
+    messages._loop = asyncio.get_running_loop()
+
+    messages.send("more", wake=True)
+    await asyncio.sleep(0.1)
+    for task in list(adapter._subscription_tasks):
+        task.cancel()
+
+    assert bool(joined) is taken
+
+
+@pytest.mark.asyncio
+async def test_a_reload_reaches_the_other_open_sessions() -> None:
+    """Which have the tools and commands of the earlier extensions until then."""
+    derived: list[str] = []
+
+    def session(name: str, *, closed: bool = False) -> SimpleNamespace:
+        async def reload_config_files() -> None:
+            derived.append(name)
+
+        return SimpleNamespace(
+            session_id=name, _closed=closed, reload_config_files=reload_config_files
+        )
+
+    sessions = OpenSessions()
+    hosts = []
+    for held in (
+        [session("a"), session("b")],
+        [session("c"), session("d", closed=True)],
+    ):
+        host: Any = object.__new__(UnifiedHarnessBackendHostAdapter)
+        host._adapters = {each.session_id: each for each in held}
+        hosts.append(host)
+        sessions.register(host)
+
+    await sessions.extensions_reloaded("a")
+
+    assert sorted(derived) == ["b", "c"]

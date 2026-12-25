@@ -31,7 +31,7 @@ class SavedCards:
     def __init__(self, folder: Callable[[], Path | None]) -> None:
         """Keep the cards in ``folder()``; None keeps them in memory.
 
-        Asked for each time: a compaction moves the session to another one.
+        Asked for each time: a new session has none until its first turn.
         """
         self._folder = folder
         self._cards: dict[str, ExtensionCardChange] | None = None

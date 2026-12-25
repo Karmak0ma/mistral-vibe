@@ -2170,6 +2170,26 @@ file, so a copy-on-write worktree counts only what it added; the template
 counts its allocated size, once. A worktree not measured yet has `bytes:
 null` and is left out of the totals.
 
+### Python extensions (`extensions/*`)
+
+What the user's [Python extensions](../extensions.md) add to a session, for a client
+that shows it. `runtime.extensionsActive` says whether there is anything to ask for,
+and `runtime.extensionCommands` lists their slash commands.
+
+- **`extensions/command`** `{sessionId, name, args}` runs a command and returns
+  `{text, prompt?, then?}`. The client shows `text` and sends `prompt` as the user's
+  next message, if the user is still in that session. `then` comes from Vibe's own
+  commands only: `reload`, `login`, `logout` or `key:<provider>`.
+- **`extensions/ui/read`** `{sessionId}` returns all that extensions show: `status`,
+  `dialogs`, `panels`, `screen`, `holdsCompaction` and the `cards` by tool call ID.
+  From then on they may ask this client's user.
+- **`extensions/ui/updated`** (notification) has the same shape after each change, with
+  only the cards that changed. The card with the higher `revision` is the newer one.
+- **`extensions/ui/answer`** `{sessionId, dialogId, answer}` answers a dialog; `null`
+  closes it.
+- **`extensions/ui/input`** `{sessionId, events}` reports keys, clicks and sizes of the
+  open screen, in order.
+
 ### Experimental: subagent control
 
 The `session/subagents/*` methods are experimental: they are listed in

@@ -85,6 +85,13 @@ class ExperimentsRefreshHost(Protocol):
 
 
 @runtime_checkable
+class ExtensionsReloadHost(Protocol):
+    """Optional host fan-out for a ``/reload`` of the process's extensions."""
+
+    async def extensions_reloaded(self, by: str) -> None: ...
+
+
+@runtime_checkable
 class HoldingChannel(Protocol):
     async def answer_held(
         self,
@@ -408,6 +415,14 @@ class OpenSessions:  # noqa: PLR0904 - the process's one registry of open and pa
         for host in tuple(self._hosts):
             await host.reload_config_files()
 
+    async def extensions_reloaded(self, by: str) -> None:
+        """Every open session but ``by`` takes the tools, commands and settings
+        that go with the extensions that session loaded again.
+        """
+        for host in tuple(self._hosts):
+            if isinstance(host, ExtensionsReloadHost):
+                await host.extensions_reloaded(by)
+
     async def config_rules_revoked(self, rules: Sequence[SavedGrant]) -> None:
         """Every open session stops allowing ``rules``, revoked from the config
         files: it re-reads them, and forgets the calls its own answers that
@@ -695,6 +710,7 @@ async def _stop(session_id: str, parked: ParkedSession) -> bool:
 
 __all__ = [
     "ExperimentsRefreshHost",
+    "ExtensionsReloadHost",
     "HoldingChannel",
     "OpenSessionHost",
     "OpenSessions",

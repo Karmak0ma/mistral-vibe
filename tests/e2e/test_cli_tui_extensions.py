@@ -46,6 +46,7 @@ def extension(vibe):
 
     @vibe.on("context")
     def context(event, session):
+        session.entries.append({"text": "remember this"})
         return EditMessages([{"type": "append", "index": 0, "text": "<edited>"}])
 
     vibe.register_tool(
@@ -82,7 +83,8 @@ def test_esc_cancels_a_tool_and_reload_changes_an_open_session(
     """*Prepare*: An extension with a tool that waits.
     *Do*: Press Esc while it runs. Rewrite the extension, add one that does not
     load, `/reload`, and use every part of the new version.
-    *Assert*: The tool was cancelled, and the same session runs the new version.
+    *Assert*: The tool was cancelled, the same session runs the new version, and what
+    that saved is on disk, though the session began unsaved.
     """
     folder = Path(os.environ["VIBE_HOME"]) / "extensions"
     folder.mkdir()
@@ -126,3 +128,5 @@ def test_esc_cancels_a_tool_and_reload_changes_an_open_session(
     assert "which color?" in str(messages)
     assert "HELLO THERE" in str(messages)
     assert "<edited>" in str(messages[0])
+    [saved] = folder.parent.rglob("extensions/demo.jsonl")
+    assert "remember this" in saved.read_text()

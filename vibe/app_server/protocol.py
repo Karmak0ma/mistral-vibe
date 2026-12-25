@@ -4422,7 +4422,8 @@ class ExtensionDiffView(ProtocolModel):
     old: str
     new: str
     path: str = ""
-    start_line: int | None = None
+    # As a client's 32 bits hold it.
+    start_line: int | None = Field(default=None, ge=1, le=2**32 - 1)
 
 
 ExtensionCardRowView = Annotated[
