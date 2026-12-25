@@ -323,7 +323,8 @@ turn them off live without restarting.
 
 `transcript_preview_lines = 8` shows the agent's work without a click: every tool
 call stands on its own with at most 8 lines of its result, and reasoning and the
-whole diff of each edit are open.
+whole diff of each edit are open. A call that an extension draws as a card starts
+closed.
 A command and a call that still runs show their last lines, other calls their
 first ones, with a row such as `… 37 more lines` for the rest. A click on a call
 shows its whole result, a click on reasoning or a diff folds it, and `Ctrl+O` switches all
@@ -425,6 +426,33 @@ set -g set-titles-string '#T'
 - **Terminal detection**: tmux sets `TERM_PROGRAM=tmux`, so Vibe names the outer terminal (iTerm2, Ghostty, kitty, WezTerm, Alacritty, VS Code or Cursor) from tmux's `client_termtype`.
 - **Mouse**: `mouse on` lets the wheel scroll the conversation (see Terminal-native selection); tmux drops pointer-shape changes, so the pointer keeps its shape.
 - **Links and titles**: `terminal-features '*:hyperlinks'` keeps links clickable: without it, tmux 3.4 and later drop link URLs, so only the label reaches the terminal (`/raw` still shows the URLs). When the terminal handles clicks (mouse capture off, or over SSH), Vibe shows a startup warning with that line once (`[tmux_links_hint]` in `cache.toml`); `Ctrl+X` then `h` hides it with the other tmux warnings. With mouse capture on, Vibe opens links on click itself, so no warning shows. `set-titles on` shows Vibe's title in the outer terminal's window.
+
+## What Extensions Show
+
+Python extensions (`~/.vibe/extensions`, see `docs/extensions.md` in the Vibe
+repository for how to write one) add these to the terminal. `vibe -p` and editors
+show none of it.
+
+- **Slash commands** stand in the `/` popup and run at once, also while a turn
+  runs, without a model call. One may show a text or send a prompt. Its answer
+  counts only for the conversation it was run in: after a switch to another
+  session or `/clear` it is dropped. A built-in command of the same name wins.
+- **Shortcuts**: a command may name a key such as `Alt+S`, which the popup shows
+  after its description. It runs the command without arguments while the prompt has
+  the focus, in place of what the key does in Vibe, but never `Ctrl+C` or `Ctrl+D`.
+- **Dialogs** take the place of the prompt and name their extension. `Esc` answers
+  nothing.
+- **Status**: a few words per extension in the footer, before the gauges.
+- **Panels** stand at the right of the conversation, below the docked todo list,
+  in a terminal of at least 100 columns. The mouse wheel scrolls them, and a click
+  on some rows runs a command.
+- **Screens** take the place of the conversation and get every key and click.
+  `Ctrl+C` always closes one, also when its extension hangs; `Ctrl+D`, `Ctrl+Y`,
+  `Ctrl+Z` and `Ctrl+\` keep their own work.
+- **Cards** stand for a tool call in the conversation. They start closed; a click,
+  or `Ctrl+O`, shows more: rows of the card, or the call's result. An error of the
+  call always shows. `/find` searches what the card shows, and a copy of its diffs
+  has no line numbers.
 
 ## CLI Parameters
 

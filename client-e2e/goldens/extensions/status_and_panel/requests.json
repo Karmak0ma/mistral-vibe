@@ -1,0 +1,16 @@
+[
+ {
+  "method": "extensions/ui/read",
+  "params": {
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "extensions/command",
+  "params": {
+   "args": "open 3",
+   "name": "agents",
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ }
+]

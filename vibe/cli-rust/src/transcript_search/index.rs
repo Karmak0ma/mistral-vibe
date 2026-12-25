@@ -45,6 +45,8 @@ pub struct Hit {
     pub orig_start: usize,
     pub orig_end: usize,
     pub in_body: bool,
+    /// Only a closed card shows it.
+    pub when_closed: bool,
 }
 
 /// Cheap UI-thread snapshot of one entry before off-thread Markdown stripping and Unicode normalization.
@@ -59,12 +61,14 @@ pub(super) struct RawSegment {
     pub(super) text: String,
     pub(super) strip_markdown: bool,
     pub(super) in_body: bool,
+    pub(super) when_closed: bool,
 }
 
 struct IndexedSegment {
     text: String,
     norm: Normalized,
     in_body: bool,
+    when_closed: bool,
 }
 
 struct IndexedEntry {
@@ -114,6 +118,7 @@ impl SearchIndex {
                     text,
                     norm,
                     in_body: seg.in_body,
+                    when_closed: seg.when_closed,
                 });
             }
             if !segments.is_empty() {
@@ -139,7 +144,8 @@ impl SearchIndex {
         }
         let mut hits = Vec::new();
         for (indexed_entry, entry) in self.entries.iter().enumerate() {
-            let mut occurrence = 0;
+            // The closed rows and the open body never show together: each counts from the header on.
+            let (mut occurrence, mut closed) = (0, 0);
             for (indexed_segment, segment) in entry.segments.iter().enumerate() {
                 for (orig_start, orig_end) in find_matches_in_normalized(&segment.norm, needle) {
                     hits.push(Hit {
@@ -147,13 +153,20 @@ impl SearchIndex {
                         indexed_segment,
                         entry_id: Arc::clone(&entry.entry_id),
                         entry_index: entry.entry_index,
-                        occurrence,
+                        occurrence: match segment.when_closed {
+                            true => occurrence + closed,
+                            false => occurrence,
+                        },
                         source: entry.source,
                         orig_start,
                         orig_end,
                         in_body: segment.in_body,
+                        when_closed: segment.when_closed,
                     });
-                    occurrence += 1;
+                    match segment.when_closed {
+                        true => closed += 1,
+                        false => occurrence += 1,
+                    }
                 }
             }
         }

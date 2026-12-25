@@ -197,8 +197,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     paint_selection(app, f, area);
 }
 
-/// The status texts of extensions, right before the gauges and cut to the room between `left`
-/// and `right`.
+/// The status texts of extensions before the gauges, cut to the room between `left` and `right`.
 fn draw_extension_status(text: &str, f: &mut Frame, area: Rect, left: u16, right: u16) {
     let gap = u16::from(right < area.right()) * GAUGE_SEP.width() as u16;
     let room = right.saturating_sub(left + 1 + gap);

@@ -2,13 +2,14 @@
 
 use std::ops::Range;
 
-use super::super::difflib::{get_opcodes, Tag};
+use super::super::difflib::{get_opcodes, Opcode, Tag};
 
-/// Lines with less of the shorter one in common are two lines and not one that changed: marks all
-/// over them would say nothing.
+/// Lines with less of the shorter one in common are two lines and not one that changed.
 const MIN_COMMON: f32 = 0.4;
 /// Pairs of lines compared at most in one change. A larger one is a rewrite.
 const MAX_PAIRS: usize = 1_000;
+/// Pairs of words compared at most in one change; past it only the two ends of its lines are.
+const MAX_WORD_PAIRS: usize = 300_000;
 
 /// The changed byte ranges of each of a hunk's `rows`, which are `(prefix, text)`.
 pub(super) fn changed(rows: &[(char, String)]) -> Vec<Vec<Range<usize>>> {
@@ -25,12 +26,18 @@ pub(super) fn changed(rows: &[(char, String)]) -> Vec<Vec<Range<usize>>> {
         if removed.len() * added.len() > MAX_PAIRS {
             continue;
         }
+        let line = |row: usize| Line::new(&rows[row].1);
+        let old_lines: Vec<Line> = removed.clone().map(line).collect();
+        let new_lines: Vec<Line> = added.clone().map(line).collect();
+        let words = |lines: &[Line]| lines.iter().map(|line| line.tokens.len()).sum::<usize>();
+        let whole = words(&old_lines).saturating_mul(words(&new_lines)) <= MAX_WORD_PAIRS;
         // Both keep their order: a line pairs with the most similar one after the last pair.
         let mut from = added.start;
-        for old in removed {
+        for (old, old_line) in removed.zip(&old_lines) {
             let mut best: Option<(usize, Compared)> = None;
             for new in from..added.end {
-                let Some(compared) = compare(&rows[old].1, &rows[new].1) else {
+                let new_line = &new_lines[new - added.start];
+                let Some(compared) = compare(old_line, new_line, whole) else {
                     continue;
                 };
                 if best
@@ -59,21 +66,44 @@ struct Compared {
     alike: f32,
 }
 
-/// `None` when the lines are not versions of one.
-fn compare(old: &str, new: &str) -> Option<Compared> {
-    let (a, b) = (tokens(old), tokens(new));
+/// A line and its words.
+struct Line<'a> {
+    text: &'a str,
+    tokens: Vec<&'a str>,
+}
+
+impl<'a> Line<'a> {
+    fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            tokens: tokens(text),
+        }
+    }
+}
+
+/// `None` when the lines are not versions of one. Not `whole`, one change is all between their ends.
+fn compare(old: &Line, new: &Line, whole: bool) -> Option<Compared> {
+    let (a, b) = (&old.tokens, &new.tokens);
+    let codes = match whole {
+        true => get_opcodes(a, b),
+        false => ends(a, b).into(),
+    };
     let (mut in_old, mut in_new) = (Ranges::new(), Ranges::new());
     let mut common = 0;
-    for code in get_opcodes(&a, &b) {
-        let (start, end) = (offset(&a, code.i1), offset(&a, code.i2));
+    // The codes cover both lines from start to end.
+    let (mut old_end, mut new_end) = (0, 0);
+    for code in codes {
+        let (old_start, new_start) = (old_end, new_end);
+        old_end += bytes(&a[code.i1..code.i2]);
+        new_end += bytes(&b[code.j1..code.j2]);
         if code.tag == Tag::Equal {
-            common += old[start..end].trim().len();
+            common += old.text[old_start..old_end].trim().len();
             continue;
         }
-        push(&mut in_old, old, start..end);
-        push(&mut in_new, new, offset(&b, code.j1)..offset(&b, code.j2));
+        push(&mut in_old, old.text, old_start..old_end);
+        push(&mut in_new, new.text, new_start..new_end);
     }
-    let (one, other) = (old.trim().len(), new.trim().len());
+    let (one, other) = (old.text.trim().len(), new.text.trim().len());
     (common > 0 && common as f32 >= MIN_COMMON * one.min(other) as f32).then(|| Compared {
         in_old,
         in_new,
@@ -81,8 +111,32 @@ fn compare(old: &str, new: &str) -> Option<Compared> {
     })
 }
 
-/// Add `range`, joined to the last one when only spaces of `line` are between them. Without the
-/// indentation: the eye sees that it moved.
+/// What the two have in common at their start and at their end, and one change between.
+fn ends(a: &[&str], b: &[&str]) -> [Opcode; 3] {
+    let same = |(one, other): &(&&str, &&str)| one == other;
+    let start = a.iter().zip(b).take_while(same).count();
+    let (rest_a, rest_b) = (a[start..].iter().rev(), b[start..].iter().rev());
+    let end = rest_a.zip(rest_b).take_while(same).count();
+    let (i, j) = (a.len() - end, b.len() - end);
+    let code = |tag, (i1, i2), (j1, j2)| Opcode {
+        tag,
+        i1,
+        i2,
+        j1,
+        j2,
+    };
+    [
+        code(Tag::Equal, (0, start), (0, start)),
+        code(Tag::Replace, (start, i), (start, j)),
+        code(Tag::Equal, (i, a.len()), (j, b.len())),
+    ]
+}
+
+fn bytes(tokens: &[&str]) -> usize {
+    tokens.iter().map(|token| token.len()).sum()
+}
+
+/// Add `range` without `line`'s indentation, joined to the last one when only spaces are between them.
 fn push(ranges: &mut Ranges, line: &str, range: Range<usize>) {
     let indentation = line.len() - line.trim_start().len();
     let range = range.start.max(indentation)..range.end;
@@ -91,10 +145,6 @@ fn push(ranges: &mut Ranges, line: &str, range: Range<usize>) {
         Some(last) if line[last.end..range.start].trim().is_empty() => last.end = range.end,
         _ => ranges.push(range),
     }
-}
-
-fn offset(tokens: &[&str], index: usize) -> usize {
-    tokens[..index].iter().map(|token| token.len()).sum()
 }
 
 /// Words, runs of spaces, and every other character by itself.
@@ -122,57 +172,4 @@ fn tokens(line: &str) -> Vec<&str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn marked(rows: &[(char, &str)]) -> Vec<Vec<String>> {
-        let rows: Vec<_> = rows
-            .iter()
-            .map(|(p, text)| (*p, text.to_string()))
-            .collect();
-        let marks = changed(&rows);
-        let texts = |(row, ranges): (&(char, String), Vec<Range<usize>>)| {
-            ranges.into_iter().map(|r| row.1[r].to_owned()).collect()
-        };
-        rows.iter().zip(marks).map(texts).collect()
-    }
-
-    #[test]
-    fn only_the_words_that_changed_are_marked() {
-        let rows = [
-            ('-', "let total = sum(a);"),
-            ('+', "let total = sum(b, c);"),
-        ];
-        assert_eq!(marked(&rows), [vec!["a"], vec!["b, c"]]);
-    }
-
-    #[test]
-    fn a_line_finds_its_new_version_behind_an_added_one() {
-        let rows = [
-            ('-', "return load(path)"),
-            ('+', "# é: checked"),
-            ('+', "return load(path, 1)"),
-        ];
-        let none = Vec::<String>::new();
-        assert_eq!(marked(&rows), [none.clone(), none, vec![", 1".into()]]);
-    }
-
-    #[test]
-    fn a_line_pairs_with_the_most_similar_one_and_its_indentation_has_no_mark() {
-        let rows = [
-            ('-', "    return load(open(path))"),
-            ('+', "    with open(path) as file:"),
-            ('+', "        return load(file)"),
-        ];
-        let marks = [vec!["open(path", ")"], vec![], vec!["file"]];
-        assert_eq!(marked(&rows), marks);
-        let rows = [('-', "step_4 = 4"), ('+', "step_four = 4 + offset")];
-        assert_eq!(marked(&rows), [vec!["4"], vec!["four", " + offset"]]);
-    }
-
-    #[test]
-    fn two_different_lines_have_no_marks() {
-        let rows = [('-', "import json"), ('+', "def main(): pass")];
-        assert!(marked(&rows).iter().all(Vec::is_empty));
-    }
-}
+mod tests;

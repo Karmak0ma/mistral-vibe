@@ -587,6 +587,24 @@ expand_scroll/pinned_tall_group b1485819b39a
 
 expand_scroll/scrolled_up_group 8014b7e6418e
 
+extensions/card 5d84707d4e1e
+
+extensions/card_copy c774d4977819
+
+extensions/command_shortcut 2f5bf1bc3ad4
+
+extensions/dialog fb58f20773ac
+
+extensions/login_provider 05580a65df7b
+
+extensions/panel_needs_room f017ea2887ed
+
+extensions/preview_lines 37ce489f8ad3
+
+extensions/screen 5ef88b34dc37
+
+extensions/status_and_panel cfc96a0a62ae
+
 external_editor/cancelled 5b4ca7a42ab3
 
 external_editor/collapsed_paste f017ea2887ed
@@ -3163,7 +3181,7 @@ user_hints/select_copy_with_rail c774d4977819
 
 user_hints/select_reply_past_tip 79f77fe0b4e2
 
-user_hints/sporadic_working_tips f589ef4d5d50
+user_hints/sporadic_working_tips ae1744887039
 
 user_hints/working_tip ab47d199a47f
 

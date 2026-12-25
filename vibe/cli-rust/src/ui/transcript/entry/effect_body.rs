@@ -27,15 +27,15 @@ pub(super) fn push_edit_diff(
     for row in rows {
         for (spans, gap) in diff::wrap_row(row, content_width) {
             let fold = Fold::hung(gap, BORDER_WIDTH + row.gutter_width);
-            rendered.push((row.border, row.band, spans, fold));
+            rendered.push((row, spans, fold));
         }
     }
     let last = (warning_rows.len() + rendered.len()).saturating_sub(1);
     push_warning_rows(lines, &warning_rows, last);
-    for (index, (border, band, row, fold)) in rendered.into_iter().enumerate() {
-        let mut spans = vec![prefix(warning_rows.len() + index == last, border)];
-        spans.extend(diff::banded(&row, band, content_width));
-        lines.push_folded(Line::from(spans), fold);
+    for (index, (row, text, fold)) in rendered.into_iter().enumerate() {
+        let mut spans = vec![prefix(warning_rows.len() + index == last, row.border)];
+        spans.extend(diff::banded(&text, row.band, content_width));
+        lines.push_diff(Line::from(spans), fold, row.gutter_width);
     }
 }
 

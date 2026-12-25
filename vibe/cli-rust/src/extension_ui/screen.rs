@@ -19,6 +19,26 @@ pub struct Screen {
     pub rows: Vec<Row>,
 }
 
+/// Events kept while the server is busy with those before. A user does not type ahead this far.
+const MAX_WAITING: usize = 256;
+
+#[derive(Debug)]
+struct Waiting {
+    event: Value,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    /// A key, a paste or a click: each counts.
+    Input,
+    /// One step of the mouse wheel, the first to go when there are too many.
+    Wheel,
+    /// A size, of which only the last counts.
+    Size,
+    Close,
+}
+
 /// The way from the user to the extension.
 #[derive(Debug, Default)]
 pub struct Input {
@@ -26,7 +46,9 @@ pub struct Input {
     drawn: Option<(String, Rect)>,
     /// The screen the server knows the size of, and that size.
     told: Option<(String, (u16, u16))>,
-    waiting: Vec<Value>,
+    waiting: Vec<Waiting>,
+    /// `waiting` was full of keys, so one was lost; the screen says so until the server answers.
+    pub(super) lost: bool,
     /// Requests run side by side in the server, so one is under way at a time: keys keep their order.
     sending: bool,
 }
@@ -48,7 +70,7 @@ pub fn tell_size(app: &mut App, client: &Arc<Client>) {
     if input.told != told {
         input.told = told;
         let size = json!({"kind": "resize", "width": area.width, "height": area.height});
-        push(app, client, id, size);
+        push(app, client, id, size, Kind::Size);
     }
     app.extension_ui.area = area;
 }
@@ -65,7 +87,7 @@ pub fn handle_key(app: &mut App, client: &Arc<Client>, key: &KeyEvent) {
         _ => "",
     };
     let pressed = json!({"kind": "key", "name": name, "text": text});
-    event(app, client, pressed);
+    event(app, client, pressed, Kind::Input);
 }
 
 pub fn paste(app: &mut App, client: &Arc<Client>, text: &str) {
@@ -73,15 +95,24 @@ pub fn paste(app: &mut App, client: &Arc<Client>, text: &str) {
         app,
         client,
         json!({"kind": "key", "name": "paste", "text": text}),
+        Kind::Input,
     );
 }
 
 pub fn mouse(app: &mut App, client: &Arc<Client>, mouse: MouseEvent) {
     let at = (mouse.column, mouse.row);
     let area = app.extension_ui.area;
+    let mut wheel = |name| {
+        event(
+            app,
+            client,
+            json!({"kind": "key", "name": name}),
+            Kind::Wheel,
+        )
+    };
     match mouse.kind {
-        MouseEventKind::ScrollUp => event(app, client, json!({"kind": "key", "name": "up"})),
-        MouseEventKind::ScrollDown => event(app, client, json!({"kind": "key", "name": "down"})),
+        MouseEventKind::ScrollUp => wheel("up"),
+        MouseEventKind::ScrollDown => wheel("down"),
         MouseEventKind::Up(MouseButton::Left)
             if crate::mouse::clicked(app, at) && area.contains(at.into()) =>
         {
@@ -90,6 +121,7 @@ pub fn mouse(app: &mut App, client: &Arc<Client>, mouse: MouseEvent) {
                 app,
                 client,
                 json!({"kind": "click", "row": row, "column": column}),
+                Kind::Input,
             );
         }
         _ => {}
@@ -100,24 +132,53 @@ pub fn mouse(app: &mut App, client: &Arc<Client>, mouse: MouseEvent) {
 pub fn close(app: &mut App, client: &Arc<Client>) {
     if let Some(screen) = app.extension_ui.screen.take() {
         app.extension_ui.closed.insert(screen.id.clone());
-        push(app, client, screen.id, json!({"kind": "close"}));
+        push(
+            app,
+            client,
+            screen.id,
+            json!({"kind": "close"}),
+            Kind::Close,
+        );
     }
 }
 
-/// An event on the open screen. One from before the extension has heard its size is dropped: the
-/// size is its first event.
-fn event(app: &mut App, client: &Arc<Client>, event: Value) {
+/// An event on the open screen, dropped before the extension has heard the size: that comes first.
+fn event(app: &mut App, client: &Arc<Client>, event: Value, kind: Kind) {
     let state = &app.extension_ui;
     let id = state.screen.as_ref().map(|screen| screen.id.clone());
     let told = state.input.told.as_ref().map(|(id, _)| id);
     if let Some(id) = id.filter(|id| Some(id) == told) {
-        push(app, client, id, event);
+        push(app, client, id, event, kind);
     }
 }
 
-fn push(app: &mut App, client: &Arc<Client>, id: String, mut event: Value) {
+impl Input {
+    /// Keep `new` in order. When full a wheel step makes room, else `new` is lost and the user told.
+    fn wait(&mut self, new: Waiting) {
+        let same = |old: &Waiting| old.event["screenId"] == new.event["screenId"];
+        if new.kind == Kind::Size {
+            self.waiting
+                .retain(|old| old.kind != Kind::Size || !same(old));
+        }
+        if self.waiting.len() >= MAX_WAITING {
+            let wheel = self.waiting.iter().position(|old| old.kind == Kind::Wheel);
+            match (wheel, new.kind) {
+                (Some(at), _) => drop(self.waiting.remove(at)),
+                (None, Kind::Wheel) => return,
+                (None, Kind::Input) => {
+                    self.lost = true;
+                    return;
+                }
+                (None, Kind::Size | Kind::Close) => {}
+            }
+        }
+        self.waiting.push(new);
+    }
+}
+
+fn push(app: &mut App, client: &Arc<Client>, id: String, mut event: Value, kind: Kind) {
     event["screenId"] = id.into();
-    app.extension_ui.input.waiting.push(event);
+    app.extension_ui.input.wait(Waiting { event, kind });
     if !app.extension_ui.input.sending {
         send(app, client);
     }
@@ -125,7 +186,10 @@ fn push(app: &mut App, client: &Arc<Client>, id: String, mut event: Value) {
 
 /// Send what is waiting, now that the server answered the events before.
 pub(super) fn send(app: &mut App, client: &Arc<Client>) {
-    let events = std::mem::take(&mut app.extension_ui.input.waiting);
+    let input = &mut app.extension_ui.input;
+    input.lost = false;
+    let waiting = std::mem::take(&mut input.waiting);
+    let events: Vec<Value> = waiting.into_iter().map(|each| each.event).collect();
     let session_id = app.session.session_id.clone();
     let Some(session_id) = session_id.filter(|_| !events.is_empty()) else {
         app.extension_ui.input.sending = false;

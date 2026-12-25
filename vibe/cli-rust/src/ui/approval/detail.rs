@@ -9,6 +9,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::server::{ApprovalDetail, FileEditEffectOutput};
 use crate::ui::{highlight, markdown, theme};
+pub use edit::DiffCache;
 pub(super) use window::Rows;
 use window::{push_header_verbatim_wrapped, push_styled_wrapped, push_wrapped, Builder};
 
@@ -40,6 +41,7 @@ pub(super) fn outside_header(detail: &ApprovalDetail, width: u16) -> Vec<Line<'s
 pub(super) fn window(
     detail: &ApprovalDetail,
     preview: Option<&FileEditEffectOutput>,
+    diff: &mut DiffCache,
     width: u16,
     start: usize,
     count: usize,
@@ -70,7 +72,7 @@ pub(super) fn window(
         "web_fetch" => push_web_fetch(&mut rows, &effect.input, width),
         "todo" => push_todo(&mut rows, &effect.input, width),
         "file_write" => push_file_write(&mut rows, &effect.input, width),
-        "file_edit" => edit::push(&mut rows, &effect.input, preview, width),
+        "file_edit" => edit::push(&mut rows, &effect.input, preview, diff, width),
         _ => push_generic_fields(&mut rows, &effect.input, width),
     }
     if let Some(note) = detail

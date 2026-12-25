@@ -32,7 +32,16 @@ pub fn adopt(app: &mut App, client: &Arc<Client>, state: &PublicSessionState, mo
         message_queue::abandon_edit_hold(app, client);
         sessions_page::adopt::drop_departed_callbacks(app, state);
     }
-    app.set_session_id(state.session.id.clone());
+    if mode == Adopt::Handoff {
+        app.follow_handoff(state.session.id.clone());
+    } else {
+        if !app.is_session(&state.session.id) {
+            // A fork keeps the ids of its calls: a newer card of the session left would hide its own.
+            app.view.transcript.clear_cards();
+            app.subagents.transcripts.clear_cards();
+        }
+        app.set_session_id(state.session.id.clone());
+    }
     match mode {
         Adopt::Live | Adopt::Resync => message_queue::reconcile_snapshot(app, client, state),
         Adopt::Replace | Adopt::Rewind => message_queue::adopt(app, state.turn_queue.as_ref()),

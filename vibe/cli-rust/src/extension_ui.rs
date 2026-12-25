@@ -1,21 +1,19 @@
-//! What Python extensions show: their dialogs, which the question box asks, their status texts in
-//! the bottom bar, their panels and screens, and the keys that run their commands.
+//! What Python extensions show in the terminal, and the keys and clicks that run their commands.
 
 pub mod screen;
+mod shown;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crossterm::event::{KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
-use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::app::App;
 use crate::question_app::{self, QuestionSource};
-use crate::server::{
-    method, Client, QuestionChoice, UserQuestion, UserQuestionRequest, UserQuestionResult,
-};
+use crate::server::{method, Client, UserQuestionResult};
+pub use shown::{Card, CardChange, CardRow, Cards, Panel, Row, Shown, Text};
 
 /// What the app keeps of the last state the server sent.
 #[derive(Debug, Default)]
@@ -43,143 +41,6 @@ pub struct State {
     input: screen::Input,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct Panel {
-    pub title: String,
-    pub rows: Vec<Row>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum Row {
-    Line {
-        left: Vec<Text>,
-        #[serde(default)]
-        right: Vec<Text>,
-        #[serde(default)]
-        selected: bool,
-        #[serde(default)]
-        command: Option<String>,
-    },
-    Meter {
-        fraction: f64,
-        #[serde(default)]
-        style: String,
-    },
-}
-
-/// What the transcript shows of a tool call in place of its result.
-#[derive(Debug, Deserialize)]
-pub struct Card {
-    pub title: Vec<Text>,
-    pub rows: Vec<CardRow>,
-    /// In place of `rows` when open; `None` for the call's result.
-    #[serde(default)]
-    pub expanded: Option<Vec<CardRow>>,
-    #[serde(default)]
-    pub background: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum CardRow {
-    Markdown {
-        text: String,
-    },
-    #[serde(rename_all = "camelCase")]
-    Diff {
-        old: String,
-        new: String,
-        #[serde(default)]
-        path: String,
-        #[serde(default)]
-        start_line: Option<u32>,
-    },
-    #[serde(untagged)]
-    Row(Row),
-}
-
-/// A call's card, or that it has none any more.
-#[derive(Clone, Debug, Deserialize)]
-pub struct CardChange {
-    /// Grows with every change: a read and an update can arrive in the wrong order.
-    pub revision: u64,
-    #[serde(default)]
-    pub card: Option<Arc<Card>>,
-}
-
-/// By tool call.
-pub type Cards = HashMap<String, CardChange>;
-
-#[derive(Clone, Debug, Deserialize)]
-pub struct Text {
-    pub text: String,
-    #[serde(default)]
-    pub style: String,
-}
-
-impl Row {
-    pub fn command(&self) -> Option<&str> {
-        match self {
-            Row::Line { command, .. } => command.as_deref(),
-            Row::Meter { .. } => None,
-        }
-    }
-}
-
-/// An `extensions/ui/read` answer or the params of `extensions/ui/updated`.
-#[derive(Debug, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Shown {
-    #[serde(default)]
-    status: Vec<String>,
-    #[serde(default)]
-    dialogs: Vec<Dialog>,
-    #[serde(default)]
-    panels: Vec<Panel>,
-    #[serde(default)]
-    screen: Option<screen::Screen>,
-    #[serde(default)]
-    holds_compaction: bool,
-    /// Those that changed; in the answer to a read, all.
-    #[serde(default)]
-    cards: Cards,
-}
-
-#[derive(Debug, Deserialize)]
-struct Dialog {
-    id: String,
-    extension: String,
-    title: String,
-    #[serde(default)]
-    detail: String,
-    /// The choices; without them the user types a text.
-    #[serde(default)]
-    options: Option<Vec<String>>,
-}
-
-impl Dialog {
-    fn request(self) -> UserQuestionRequest {
-        let choice = |label| QuestionChoice {
-            label,
-            description: String::new(),
-            recommended: false,
-        };
-        UserQuestionRequest {
-            questions: vec![UserQuestion {
-                question: self.title,
-                context: self.detail,
-                header: String::new(),
-                hide_other: self.options.is_some(),
-                options: self.options.into_iter().flatten().map(choice).collect(),
-                multi_select: false,
-            }],
-            // The box is also the agent's: say who asks.
-            footer_note: Some(format!("Asked by the extension {}", self.extension)),
-        }
-    }
-}
-
 pub enum Event {
     /// The state of the session named, which may not be the one shown any more.
     Read(String, Shown),
@@ -201,8 +62,7 @@ pub fn apply_runtime(app: &mut App, runtime: &Value) {
         .and_then(Value::as_u64);
 }
 
-/// The context tokens in use, and how many there can be: until Vibe compacts, or all the model
-/// takes while an extension keeps Vibe from that.
+/// The context tokens in use and their limit: all the model takes while an extension holds compactions.
 pub fn context_gauge(app: &App) -> (u64, u64) {
     let (used, limit) = app.session.tokens;
     let state = &app.extension_ui;
@@ -210,8 +70,7 @@ pub fn context_gauge(app: &App) -> (u64, u64) {
     (used, window.unwrap_or(limit))
 }
 
-/// Ask the server what extensions show in the session just opened, which also tells it that
-/// they can show something here.
+/// Ask the server what extensions show in this session, which also tells it that they can.
 pub fn read(app: &App, client: &Arc<Client>) {
     let session_id = app.session.session_id.clone();
     let Some(session_id) = session_id.filter(|_| app.extension_ui.active) else {
@@ -223,7 +82,7 @@ pub fn read(app: &App, client: &Arc<Client>) {
         let shown = client
             .request(method::EXTENSIONS_UI_READ, params)
             .await
-            .and_then(|value| Ok(Shown::deserialize(value)?))
+            .map(|value| Shown::read(&value))
             .unwrap_or_else(|error| {
                 tracing::warn!(%error, "cannot read what extensions show");
                 Shown::default()
@@ -233,10 +92,7 @@ pub fn read(app: &App, client: &Arc<Client>) {
 }
 
 pub fn on_updated(app: &mut App, params: &Value) {
-    match Shown::deserialize(params) {
-        Ok(shown) => show(app, shown),
-        Err(error) => tracing::warn!(%error, "unreadable extension state"),
-    }
+    show(app, Shown::read(params));
 }
 
 pub fn apply_event(app: &mut App, client: &Arc<Client>, event: Event) {
@@ -248,17 +104,26 @@ pub fn apply_event(app: &mut App, client: &Arc<Client>, event: Event) {
         }
         Event::InputTaken => screen::send(app, client),
         Event::AnswerFailed(id, error) => {
-            // The server's next state brings the dialog back.
+            // The dialog still waits: the state, read again, brings it back.
             app.extension_ui.answered.remove(&id);
+            read(app, client);
             crate::notices::failed(app, &format!("Failed to answer the extension: {error}"));
         }
     }
 }
 
+/// Whether keys typed on the open screen were lost, as the server took none for long.
+pub fn lost_input(app: &App) -> bool {
+    app.extension_ui.input.lost
+}
+
 /// Make the screen match `shown`: open the new dialogs and close those that are gone.
 fn show(app: &mut App, shown: Shown) {
-    app.view.transcript.set_cards(&shown.cards);
-    app.subagents.transcripts.set_cards(shown.cards);
+    let mut refolded = app.view.transcript.set_cards(&shown.cards);
+    refolded.extend(app.subagents.transcripts.set_cards(shown.cards));
+    for id in refolded {
+        app.view.expanded.remove(&id);
+    }
     let state = &mut app.extension_ui;
     state.status = shown.status;
     state.panels = shown.panels;

@@ -54,6 +54,11 @@ impl<'a> ExpansionView<'a> {
         }
     }
 
+    /// Whether a call shows some of its result.
+    pub fn shows_result(&self) -> bool {
+        self.entry || self.preview > 0
+    }
+
     /// Whether the entry's own rows show: not folded into a tool group or a turn's `Worked for` group.
     pub fn content_visible(&self, entry: &TranscriptEntry<'_>) -> bool {
         (entry.group.is_none() || self.group) && self.details.is_none_or(|view| view.expanded)

@@ -187,8 +187,7 @@ pub fn todo_rows(output: &Value) -> Vec<TodoRow<'_>> {
     rows
 }
 
-/// The text of a tool result that is nothing but text, as the tools of extensions and of many MCP
-/// servers give it: without this its JSON would show, and the text as one long string in it.
+/// The text of a tool result that is nothing but text, which would show as JSON otherwise.
 fn text_blocks(output: &Value) -> Option<String> {
     let structured = output.get("structuredContent");
     if structured.is_some_and(|value| !value.is_null()) {

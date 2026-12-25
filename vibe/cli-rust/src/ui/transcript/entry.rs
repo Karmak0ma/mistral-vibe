@@ -205,6 +205,7 @@ pub(super) fn chrome(entry: &TranscriptEntry<'_>, expanded: bool) -> (u16, u16) 
         H::Effect(effect) => (
             BORDER_WIDTH,
             match entry.card {
+                // Its rows are of several kinds, see `viewport::push_card_gutters`.
                 Some(_) => 0,
                 None => effect::diff_gutter(effect, expanded).unwrap_or(0),
             },

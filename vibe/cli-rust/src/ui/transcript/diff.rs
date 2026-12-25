@@ -1,6 +1,7 @@
 //! Edit-effect diff rows.
 
 mod line_numbers;
+mod marks;
 mod sides;
 mod words;
 mod wrap;
@@ -16,7 +17,6 @@ pub use wrap::{banded, wrap_row};
 
 use super::super::theme;
 use super::difflib;
-use crate::ui::styled_text;
 use crate::utils::text::expand_tabs_to;
 
 /// The row tint over the backdrop, per theme brightness.
@@ -26,8 +26,6 @@ const BAND_ALPHA_LIGHT: f32 = 0.20;
 pub const CONTEXT_LINES: usize = 3;
 /// Columns between tab stops: code indented by tabs must leave room for itself.
 const TAB_WIDTH: usize = 4;
-/// The tint behind the words that changed, stronger than the row's.
-const WORD_ALPHA: f32 = 0.35;
 /// Minimum line-number width and fixed sign width in the diff gutter.
 const MIN_LINENO_WIDTH: u16 = 5;
 const SIGN_WIDTH: u16 = 2;
@@ -183,7 +181,8 @@ fn row(
         ));
     }
     spans.push(Span::styled(format!("{prefix} "), sign_style));
-    spans.extend(mark(body(code, prefix, spans_hint), code, marks, prefix));
+    let body = body(code, prefix, spans_hint);
+    spans.extend(marks::mark(body, code, marks, prefix));
     DiffRow {
         border: border_style(prefix),
         band,
@@ -235,56 +234,7 @@ fn band(prefix: char) -> Option<Color> {
     Some(theme::blend(theme::background(), tint, alpha))
 }
 
-/// `spans`, which show `code`, with the `marks` of its bytes on a stronger tint. Where a row has
-/// no tint a changed word is in reverse instead.
-fn mark(
-    spans: Vec<Span<'static>>,
-    code: &str,
-    marks: &[Range<usize>],
-    prefix: char,
-) -> Vec<Span<'static>> {
-    if marks.is_empty() {
-        return spans;
-    }
-    let style = |style: Style| {
-        if theme::is_ansi() {
-            return match theme::fixed::diff_tint(prefix == '+') {
-                Some((_, word)) => style.bg(word),
-                None => style.add_modifier(Modifier::REVERSED),
-            };
-        }
-        let tint = if prefix == '+' {
-            theme::status_ready()
-        } else {
-            theme::error()
-        };
-        style.bg(theme::blend(theme::background(), tint, WORD_ALPHA))
-    };
-    let column = |byte: usize| expand(&code[..byte]).width();
-    let mut rest = spans;
-    let mut shown = Vec::new();
-    let mut at = 0;
-    for range in marks {
-        let (from, to) = (column(range.start), column(range.end));
-        // A split never leaves its first part empty.
-        let (before, after) = match from - at {
-            0 => (Vec::new(), rest),
-            cells => styled_text::split_at_width(&rest, cells),
-        };
-        let (marked, after) = styled_text::split_at_width(&after, to - from);
-        shown.extend(before);
-        shown.extend(marked.into_iter().map(|span| {
-            let marked = style(span.style);
-            span.style(marked)
-        }));
-        (rest, at) = (after, to);
-    }
-    shown.extend(rest);
-    shown
-}
-
-/// A tab occupies no cell, so it would leave the row's band and the cells it covers unpainted;
-/// the same goes for the end of a CRLF line.
+/// A tab, or the end of a CRLF line, occupies no cell and would leave a hole in the row's band.
 fn expand(code: &str) -> String {
     expand_tabs_to(code.trim_end_matches('\r'), TAB_WIDTH)
 }

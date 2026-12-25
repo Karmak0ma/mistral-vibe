@@ -1,5 +1,8 @@
 //! Rendered lines carrying the link runs painted on each, and their on-screen hit areas.
 
+mod gutters;
+mod memory;
+
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::{buffer::Buffer, layout::Rect};
@@ -8,6 +11,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::Sc;
 use crate::selection::Fold;
+use gutters::Gutters;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkKind {
@@ -69,6 +73,8 @@ pub struct LinkedLines {
     folds: Vec<Option<Fold>>,
     /// Sorted indexes of the blank lines pushed as spacing, which a copy skips.
     gaps: Vec<usize>,
+    /// Sorted `(line, columns)` of the diff rows: their line number and sign, which a copy skips.
+    gutters: Gutters,
 }
 
 impl LinkedLines {
@@ -139,6 +145,7 @@ impl LinkedLines {
         let base = self.targets.len();
         let offset = self.lines.len();
         self.gaps.extend(other.gaps.iter().map(|gap| gap + offset));
+        self.gutters.append(other.gutters, offset);
         self.lines.extend(other.lines);
         self.runs.extend(other.runs.into_iter().map(|mut runs| {
             runs.iter_mut().for_each(|run| run.link += base);
@@ -194,6 +201,7 @@ impl LinkedLines {
             .iter_mut()
             .filter(|gap| **gap >= at)
             .for_each(|gap| *gap += 1);
+        self.gutters.shift(at);
     }
 
     /// Keep only the lines `keep(index, line)` accepts, with their runs.
@@ -202,6 +210,7 @@ impl LinkedLines {
         let runs = std::mem::take(&mut self.runs);
         let folds = std::mem::take(&mut self.folds);
         let gaps = std::mem::take(&mut self.gaps);
+        let gutters = std::mem::take(&mut self.gutters);
         let mut kept = 0;
         ((self.lines, self.runs), self.folds) = lines
             .into_iter()
@@ -212,29 +221,17 @@ impl LinkedLines {
                 let keep = keep(*index, line);
                 self.gaps
                     .extend((keep && gaps.binary_search(index).is_ok()).then_some(kept));
+                self.gutters.extend(
+                    gutters
+                        .at(*index)
+                        .filter(|_| keep)
+                        .map(|width| (kept, width)),
+                );
                 kept += usize::from(keep);
                 keep
             })
             .map(|(_, row)| row)
             .unzip();
-    }
-
-    pub(super) fn retained_bytes(&self) -> usize {
-        self.lines.capacity() * std::mem::size_of::<Line<'static>>()
-            + self.runs.capacity() * std::mem::size_of::<Vec<Run>>()
-            + self
-                .runs
-                .iter()
-                .map(|runs| runs.capacity() * std::mem::size_of::<Run>())
-                .sum::<usize>()
-            + self.targets.capacity() * std::mem::size_of::<Target>()
-            + self.folds.capacity() * std::mem::size_of::<Option<Fold>>()
-            + self.gaps.capacity() * std::mem::size_of::<usize>()
-            + self
-                .targets
-                .iter()
-                .map(|target| target.url.capacity())
-                .sum::<usize>()
     }
 }
 
@@ -253,6 +250,7 @@ impl From<Vec<Line<'static>>> for LinkedLines {
             runs,
             targets: Vec::new(),
             gaps: Vec::new(),
+            gutters: Gutters::default(),
         }
     }
 }

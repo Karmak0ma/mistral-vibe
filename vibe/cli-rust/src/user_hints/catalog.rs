@@ -10,6 +10,7 @@ pub struct TipContext {
     pub pr_monitoring: bool,
     pub voice_enabled: bool,
     pub collapse_turn_details: bool,
+    pub transcript_preview: bool,
     pub vim_keybindings: bool,
     /// Bit `i` set: the user recently ran the command catalog tip `i` teaches (see [`recently_ran`]).
     pub recent_commands: u64,
@@ -23,6 +24,7 @@ enum Gate {
     PrMonitoring,
     VoiceOff,
     CollapseTurnDetailsOff,
+    PreviewOff,
     VimOff,
 }
 
@@ -35,6 +37,7 @@ impl Gate {
             Self::PrMonitoring => ctx.pr_monitoring,
             Self::VoiceOff => !ctx.voice_enabled,
             Self::CollapseTurnDetailsOff => !ctx.collapse_turn_details,
+            Self::PreviewOff => !ctx.transcript_preview,
             Self::VimOff => !ctx.vim_keybindings,
         }
     }
@@ -110,8 +113,9 @@ const CATALOG: &[Entry] = &[
     tip("copy", Gate::Always, "Run `/copy` to copy the last reply, or `/raw` to view raw Markdown for easier selection.").unless_ran(&["/copy", "/raw"]),
     tip("voice", Gate::VoiceOff, "Run `/voice` to enable voice dictation, then press `Ctrl+T` to record.").unless_ran(&["/voice"]),
     tip("collapse-turns", Gate::CollapseTurnDetailsOff, "Enable `collapse_turn_details` in `/config` to fold finished turns into a compact summary."),
+    tip("preview-lines", Gate::PreviewOff, "Set `transcript_preview_lines` in `/config` to see the first lines of every tool result."),
     tip("vim", Gate::VimOff, "Enable `vim_keybindings` in `/config` to edit prompts with Vim Normal and Insert modes."),
-    tip("login", Gate::Always, "Run `/login` anytime to sign in or switch your Mistral account without leaving Vibe.").unless_ran(&["/login"]),
+    tip("login", Gate::Always, "Run `/login` to sign in to Mistral or use a Claude, ChatGPT or GitHub Copilot plan in Vibe.").unless_ran(&["/login"]),
     tip("disable-hints", Gate::Always, "Disable these tips anytime by setting `enable_user_hints = false` in `/config`."),
 ];
 

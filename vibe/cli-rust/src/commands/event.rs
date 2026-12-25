@@ -26,8 +26,11 @@ pub enum CommandEvent {
     Scratchpad(Box<(u64, crate::scratchpad::Event)>),
     /// A `/btw` answer, with the number of the question it answers.
     SideQuestion(u64, Result<String, String>),
-    /// The server's answer to an extension's command.
-    Extension(Result<super::extension::Answer, String>),
+    /// The server's answer to an extension's command, and the session it ran in.
+    Extension {
+        session_id: String,
+        answer: Result<super::extension::Answer, String>,
+    },
     /// `/logout` cleared stored credentials; exit the TUI and print this line.
     LoggedOut(String),
     /// A content command's markdown body.

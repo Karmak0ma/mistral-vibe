@@ -186,6 +186,11 @@ impl EffectEntry {
         )
     }
 
+    /// Whether the call ended without doing its work.
+    pub fn failed(&self) -> bool {
+        self.is_terminal() && self.status() != Some("completed")
+    }
+
     /// An `ask_user_question` call.
     pub fn is_question(&self) -> bool {
         self.kind() == Some("user_question")
@@ -255,8 +260,7 @@ impl EffectEntry {
             .map_or("", |display| display.status_text.as_str())
     }
 
-    /// The settled `edit` output, its changes with the lines around them. Read once per entry
-    /// revision, as every frame asks.
+    /// The settled `edit` output with the lines around its changes, read once per entry revision.
     pub fn file_edit_output(&self) -> Option<&FileEditEffectOutput> {
         // A failed one has an output too, which would read as an empty diff and hide the error.
         if self.kind() != Some("file_edit") || self.status() == Some("failed") {

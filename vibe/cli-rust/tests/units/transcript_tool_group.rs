@@ -201,8 +201,7 @@ fn a_manual_shell_command_opens_unfolded() {
     assert!(transcript.entry(0).unwrap().is_open(&expanded));
 }
 
-/// With `transcript_preview_lines` no group hides a call, reasoning starts open and folds on a click,
-/// and Ctrl+O switches only the calls between their preview and the whole result.
+/// With previews no group hides a call, and Ctrl+O switches only the calls: reasoning starts open.
 #[test]
 fn previews_show_each_call_on_its_own_and_reasoning_open() {
     let thought = json!({"id": "r1", "type": "reasoning", "text": "hm", "state": "completed"});

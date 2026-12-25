@@ -1,0 +1,56 @@
+[
+ {
+  "method": "extensions/ui/input",
+  "params": {
+   "events": [
+    {
+     "height": 38,
+     "kind": "resize",
+     "screenId": "screen-1",
+     "width": 118
+    }
+   ],
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "extensions/ui/input",
+  "params": {
+   "events": [
+    {
+     "kind": "key",
+     "name": "down",
+     "screenId": "screen-1",
+     "text": ""
+    }
+   ],
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "extensions/ui/input",
+  "params": {
+   "events": [
+    {
+     "column": 2,
+     "kind": "click",
+     "row": 2,
+     "screenId": "screen-1"
+    }
+   ],
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "extensions/ui/input",
+  "params": {
+   "events": [
+    {
+     "kind": "close",
+     "screenId": "screen-1"
+    }
+   ],
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ }
+]

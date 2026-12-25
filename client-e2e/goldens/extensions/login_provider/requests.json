@@ -1,0 +1,25 @@
+[
+ {
+  "method": "extensions/command",
+  "params": {
+   "args": "",
+   "name": "login",
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "extensions/ui/answer",
+  "params": {
+   "answer": "Claude subscription (through Claude Code)",
+   "dialogId": "dialog-1",
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "config/reload",
+  "params": {
+   "reloadRuntime": true,
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ }
+]

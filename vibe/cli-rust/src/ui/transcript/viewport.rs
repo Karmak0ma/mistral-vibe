@@ -15,7 +15,7 @@ use crate::selection::{RowChrome, TableCellHit};
 use crate::transcript::Transcript;
 use crate::ui::markdown;
 use crate::utils::transcript_cache::{QueueSpacer, TranscriptLayout};
-pub(super) use hits::push_chrome;
+pub(super) use hits::{push_card_gutters, push_chrome};
 
 pub(super) fn document_height(
     banner: &[Line<'static>],
@@ -177,6 +177,14 @@ pub(super) fn render(
         let visible_bottom = (entry_y + positioned.height as i32).min(viewport_bottom);
         if visible_bottom > visible_top {
             rows.push((positioned.index, entry_y - viewport_top, positioned.height));
+            let place = (entry_y, visible_top..visible_bottom);
+            push_card_gutters(
+                chrome,
+                &value,
+                &rendered,
+                place,
+                hits::railed(&expansion, &value),
+            );
             let details_header = details.filter(|group| group.first == positioned.index);
             let entry_y =
                 hits::push_header(hitmap, entry_y, &bounds, details_header.map(|g| &g.key));

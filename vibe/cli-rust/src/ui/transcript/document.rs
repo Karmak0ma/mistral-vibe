@@ -104,15 +104,13 @@ pub(crate) fn selection_slice(app: &App) -> Option<SelectionSlice> {
         let details = layout.details_of(positioned.index);
         let expansion = entry::ExpansionView::of(&view.expanded, &value, details, view.raw);
         let railed = expansion.details.is_some_and(|step| step.expanded);
-        let own =
-            (expansion.content_visible(&value)).then(|| entry::chrome(&value, expansion.entry));
+        let own = (expansion.content_visible(&value))
+            .then(|| entry::chrome(&value, expansion.shows_result()));
         // The `Worked for` header, then a tool group's, each paint a gap and a header row first.
         let opens = |shown: bool| 2 * i32::from(shown);
         let rail = i32::from(y) + opens(details.is_some_and(|d| d.first == value.index));
         let content = rail + opens(railed && value.group.as_ref().is_some_and(|g| g.first));
         let rows = (rail, content, i32::from(y) + i32::from(positioned.height));
-        let side = crate::side_question::in_thread(value.id);
-        super::viewport::push_chrome(&mut chrome, rows, railed || side, own.unwrap_or_default());
         if entry::is_raw(&value, view.raw) {
             raw.push((y, y.saturating_add(positioned.height)));
         }
@@ -136,6 +134,10 @@ pub(crate) fn selection_slice(app: &App) -> Option<SelectionSlice> {
             app.rewind.entry_id.as_deref() == Some(value.id),
             None,
         );
+        let railed = railed || crate::side_question::in_thread(value.id);
+        let place = (i32::from(y), i32::from(y)..rows.2);
+        super::viewport::push_card_gutters(&mut chrome, &value, &rendered, place, railed);
+        super::viewport::push_chrome(&mut chrome, rows, railed, own.unwrap_or_default());
         let lines = rendered.lines();
         let prewrapped = positioned.prewrapped;
         let painted = Painted {

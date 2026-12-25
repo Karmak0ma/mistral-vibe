@@ -1,5 +1,7 @@
 //! Bounded LRU of child transcripts.
 
+mod shown;
+
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
@@ -57,27 +59,6 @@ impl SubagentTranscripts {
     pub fn set_show_reasoning(&mut self, show: bool) {
         for (_, child) in &mut self.ordered {
             child.transcript.set_show_reasoning(show);
-        }
-    }
-
-    /// Apply `transcript_preview_lines` to every cached child, and to those read later.
-    pub fn set_preview_rows(&mut self, rows: usize) {
-        self.preview_rows = rows;
-        for (_, child) in &mut self.ordered {
-            child.transcript.set_preview_rows(rows);
-        }
-    }
-
-    /// Show these cards in every child that has their calls, now or later.
-    pub fn set_cards(&mut self, cards: Cards) {
-        for (_, child) in &mut self.ordered {
-            child.transcript.set_cards(&cards);
-        }
-        for (call, change) in cards {
-            let known = self.cards.get(&call);
-            if known.is_none_or(|known| known.revision < change.revision) {
-                self.cards.insert(call, change);
-            }
         }
     }
 

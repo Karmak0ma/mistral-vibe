@@ -98,7 +98,7 @@ pub fn apply_compacted_notification(app: &mut App, client: &Arc<Client>, params:
         return;
     };
     let side_chats = std::mem::take(&mut app.side_question);
-    app.set_session_id(id.to_owned());
+    app.follow_handoff(id.to_owned());
     app.side_question = side_chats;
     app.session.context_unmeasured = true;
     if app.session.session_log_enabled {

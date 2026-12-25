@@ -1,12 +1,14 @@
 //! Extract searchable raw text segments from rendered transcript entries.
 
+mod card;
+
 use std::sync::Arc;
 
 use crate::server::{AgentResultOutcome, CheckpointEntry, EffectEntry, HistoryEntry, NoticeEntry};
 use crate::transcript::grouping;
 use crate::transcript::{split_loop_prompt, TranscriptEntry};
 use crate::ui::markdown;
-use crate::ui::transcript::{occurrences, unified_diff, CONTEXT_LINES};
+use crate::ui::transcript::{occurrences, unified_diff, DiffOccurrence, CONTEXT_LINES};
 use crate::utils::clean::clean_output;
 
 use super::index::{RawEntry, RawSegment, Source};
@@ -86,13 +88,22 @@ pub(super) fn extract_raw(entry: &TranscriptEntry<'_>, raw: bool) -> Option<RawE
 }
 
 fn effect_segments(effect: &EffectEntry, entry: &TranscriptEntry<'_>) -> Vec<RawSegment> {
+    if let Some(card) = entry.card {
+        let result = || effect_body(effect, entry);
+        return card::segments(card, effect.failed(), result);
+    }
     let (verb, msg, suffix) = effect.summary();
     let header = [verb, msg, suffix]
         .into_iter()
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    let body = if let Some(edit) = effect.file_edit_output() {
+    let body = effect_body(effect, entry);
+    vec![seg(header, false, false), seg(body, false, true)]
+}
+
+fn effect_body(effect: &EffectEntry, entry: &TranscriptEntry<'_>) -> String {
+    if let Some(edit) = effect.file_edit_output() {
         file_edit_text(edit)
     } else {
         let lines = effect.body();
@@ -105,13 +116,16 @@ fn effect_segments(effect: &EffectEntry, entry: &TranscriptEntry<'_>) -> Vec<Raw
         } else {
             entry.attached_output.map(clean_output).unwrap_or_default()
         }
-    };
-    vec![seg(header, false, false), seg(body, false, true)]
+    }
 }
 
 fn file_edit_text(output: &crate::server::FileEditEffectOutput) -> String {
+    diff_text(&occurrences(output))
+}
+
+fn diff_text(occurrences: &[DiffOccurrence]) -> String {
     let mut out = Vec::new();
-    for occurrence in occurrences(output) {
+    for occurrence in occurrences {
         let old: Vec<&str> = occurrence
             .old_lines
             .trim_end_matches('\n')
@@ -161,6 +175,7 @@ fn seg(text: String, strip_markdown: bool, in_body: bool) -> RawSegment {
         text,
         strip_markdown,
         in_body,
+        when_closed: false,
     }
 }
 

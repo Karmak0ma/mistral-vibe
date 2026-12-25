@@ -1,7 +1,4 @@
-//! An edit's changes as whole lines with the unchanged lines around them.
-//!
-//! The server sends the replaced passages, which can start and end inside a line, and the file
-//! as it was before the edit.
+//! An edit's changes as whole lines with the unchanged lines around them, from its passages and the file before it.
 
 use super::effect_output::FileEditEffectOccurrence;
 
@@ -15,8 +12,7 @@ struct Change<'a> {
     new: &'a str,
 }
 
-/// `occurrences` with context from `previous`, changes near each other as one. `None` when a
-/// passage is not where it should be.
+/// `occurrences` with context from `previous`; `None` when a passage is not where it should be.
 pub(crate) fn with_context(
     previous: &str,
     occurrences: &[FileEditEffectOccurrence],

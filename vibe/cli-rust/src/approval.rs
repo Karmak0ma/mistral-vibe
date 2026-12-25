@@ -57,6 +57,8 @@ pub struct State {
     pub detail_callback_id: Option<String>,
     pub detail_width: u16,
     pub detail_preview: Option<crate::server::FileEditEffectOutput>,
+    /// The diff the open approval shows, kept from frame to frame.
+    pub detail_diff: crate::ui::approval::DiffCache,
     pub outside_scope_notice_visible: Option<bool>,
     responding: bool,
     recent_approvals: VecDeque<(String, String)>,
@@ -180,6 +182,7 @@ impl State {
         self.detail_callback_id = None;
         self.detail_width = 0;
         self.detail_preview = None;
+        self.detail_diff = None;
         self.outside_scope_notice_visible = None;
         self.responding = false;
         Some(callback)
@@ -266,6 +269,7 @@ pub fn show_pending(app: &mut App) {
     app.approval.detail_scroll = 0;
     app.approval.detail_callback_id = None;
     app.approval.detail_preview = None;
+    app.approval.detail_diff = None;
     app.approval.outside_scope_notice_visible = None;
     preview::load(app);
 }
@@ -338,6 +342,7 @@ pub fn apply_event(app: &mut App, event: Event) {
         }
         Event::Preview { output, .. } => {
             app.approval.detail_preview = output;
+            app.approval.detail_diff = None;
             app.approval.detail_callback_id = None;
         }
     }

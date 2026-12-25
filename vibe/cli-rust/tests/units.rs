@@ -16,6 +16,8 @@ mod agent_socket;
 mod agent_switching;
 #[path = "units/app_server_crash.rs"]
 mod app_server_crash;
+#[path = "units/approval_edit_diff.rs"]
+mod approval_edit_diff;
 #[path = "units/approval_keys.rs"]
 mod approval_keys;
 #[path = "units/approval_options.rs"]
@@ -190,6 +192,10 @@ mod effect_output;
 mod emacs_line_keys;
 #[path = "units/execution_control_flags.rs"]
 mod execution_control_flags;
+#[path = "units/extension_answers.rs"]
+mod extension_answers;
+#[path = "units/extension_cards.rs"]
+mod extension_cards;
 #[path = "units/extension_ui.rs"]
 mod extension_ui;
 #[path = "units/external_editor.rs"]

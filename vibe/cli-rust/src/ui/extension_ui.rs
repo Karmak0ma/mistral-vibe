@@ -102,10 +102,14 @@ pub fn draw_screen(app: &mut App, f: &mut Frame, area: Rect) {
         area.height,
     );
     let title = theme::text(theme::primary()).add_modifier(Modifier::BOLD);
-    let title = vec![
+    let mut title = vec![
         Span::styled(shown.title.clone(), title),
         Span::styled(format!("  {}", shown.extension), theme::muted_style()),
     ];
+    if crate::extension_ui::lost_input(app) {
+        let warning = theme::text(theme::warning());
+        title.push(Span::styled("  does not respond, keys are lost", warning));
+    }
     let hint = hint_line::spans(&[(key::CTRL_C, action::CLOSE)]);
     let title = apart(title, hint, inner.width.into());
     f.render_widget(Paragraph::new(title), Rect { height: 1, ..inner });

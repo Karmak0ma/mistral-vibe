@@ -1,5 +1,6 @@
 //! Transcript reducer: raw JSON and its typed render projection, kept in sync by id.
 
+mod cards;
 mod folds;
 mod goal_notice;
 pub(crate) mod grouping;
@@ -123,7 +124,8 @@ pub struct TranscriptEntry<'a> {
 impl TranscriptEntry<'_> {
     /// Whether the body shows in full: `expanded` flips the default, see [`grouping::opens_unfolded`].
     pub fn is_open(&self, expanded: &HashSet<String>) -> bool {
-        expanded.contains(self.id) != grouping::opens_unfolded(self.entry, self.preview_rows)
+        let opens = grouping::opens_unfolded(self.entry, self.preview_rows) && self.card.is_none();
+        expanded.contains(self.id) != opens
     }
 
     /// The rows of its result a call shows while it is not open: 0 for none.
@@ -810,8 +812,7 @@ impl Transcript {
         }
     }
 
-    /// Show `rows` rows of each closed call and reasoning open, or with 0 fold them into groups;
-    /// whether that changed, which turns what the ids in an `expanded` set mean.
+    /// Show `rows` rows of each closed call, or with 0 fold calls into groups; whether that changed.
     pub fn set_preview_rows(&mut self, rows: usize) -> bool {
         let changed = self.preview_rows != rows;
         if changed {
@@ -821,28 +822,7 @@ impl Transcript {
         changed
     }
 
-    /// Take the cards that are newer than those known.
-    pub fn set_cards(&mut self, cards: &Cards) {
-        for (call, change) in cards {
-            let known = self.cards.get(call);
-            if known.is_some_and(|known| known.revision >= change.revision) {
-                continue;
-            }
-            self.cards.insert(call.clone(), change.clone());
-            self.next_rev += 1;
-            let shows = |stored: &&mut StoredEntry| call_id(&stored.typed) == Some(call);
-            if let Some(stored) = self.entries.iter_mut().rev().find(shows) {
-                stored.rev = self.next_rev;
-            }
-        }
-    }
-
-    fn card(&self, stored: &StoredEntry) -> Option<&Card> {
-        self.cards.get(call_id(&stored.typed)?)?.card.as_deref()
-    }
-
-    /// Whether the entry can fold into a group. A call with a card stands for itself: its
-    /// extension wants it seen.
+    /// Whether the entry can fold into a group. A call with a card stands for itself.
     fn groups(&self, stored: &StoredEntry) -> bool {
         groups_with_tools(&stored.typed) && self.card(stored).is_none()
     }
@@ -928,8 +908,7 @@ impl Transcript {
         }
     }
 
-    /// Whether `id` names a reasoning entry that mounts with the bulk fold state,
-    /// both live and on history rebuilds: one that does not default open.
+    /// Whether `id` names a reasoning entry that mounts with the bulk fold state: with previews it opens.
     pub fn folds_reasoning(&self, id: &str) -> bool {
         self.preview_rows == 0 && self.is_reasoning(id)
     }
@@ -946,7 +925,10 @@ impl Transcript {
         self.indices
             .get(id)
             .and_then(|&index| self.entries.get(index))
-            .is_some_and(|stored| grouping::opens_unfolded(&stored.typed, self.preview_rows))
+            .is_some_and(|stored| {
+                grouping::opens_unfolded(&stored.typed, self.preview_rows)
+                    && self.card(stored).is_none()
+            })
     }
 
     /// Every toggle key Ctrl+O unfolds: each folded group plus each entry a click can
@@ -1067,13 +1049,6 @@ impl Transcript {
             })
             .peekable();
         live.peek().is_some() && live.all(|effect| effect.is_model_wait())
-    }
-}
-
-fn call_id(entry: &HistoryEntry) -> Option<&str> {
-    match entry {
-        HistoryEntry::Effect(effect) => effect.tool_call_id.as_deref(),
-        _ => None,
     }
 }
 

@@ -17,6 +17,7 @@ fn full_context() -> TipContext {
         pr_monitoring: true,
         voice_enabled: false,
         collapse_turn_details: false,
+        transcript_preview: false,
         vim_keybindings: false,
         recent_commands: 0,
     }
@@ -50,6 +51,7 @@ fn catalog_gates_respect_runtime_context() {
         pr_monitoring: false,
         voice_enabled: true,
         collapse_turn_details: true,
+        transcript_preview: true,
         vim_keybindings: true,
         recent_commands: 0,
     };
@@ -59,6 +61,7 @@ fn catalog_gates_respect_runtime_context() {
         catalog::PASTE_IMAGE_TIP,
         "`@`",
         "`collapse_turn_details`",
+        "`transcript_preview_lines`",
         "`vim_keybindings`",
     ];
     let hidden = catalog::eligible(minimal);
@@ -106,6 +109,16 @@ fn the_scratchpad_tip_shows_until_the_command_runs() {
         ..full_context()
     };
     assert!(!catalog::eligible(ran).iter().any(teaches));
+}
+
+/// Every provider `/login` offers beside Mistral has a plan the user may hold.
+#[test]
+fn the_login_tip_names_more_than_mistral() {
+    let tips = catalog::eligible(full_context());
+    let login = tips.iter().find(|tip| tip.contains("`/login`")).unwrap();
+    for provider in ["Mistral", "Claude", "ChatGPT", "GitHub Copilot"] {
+        assert!(login.contains(provider), "{login}");
+    }
 }
 
 const TIP: &str = "An occasional tip.";

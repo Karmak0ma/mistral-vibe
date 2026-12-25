@@ -50,8 +50,7 @@ pub struct Inputs<'a> {
     pub cwd: &'a str,
     /// Width of a leading hint before the cwd (e.g. `← sessions · `); dropped first when narrow.
     pub lead: usize,
-    /// Width of what extensions show before the gauges, its separator included. The cwd
-    /// shortens for it, and the leading hint gives way to it.
+    /// Width of what extensions show, its separator included; the cwd and the leading hint give way.
     pub status: usize,
     /// The quit hint's width; it replaces the cwd and never shrinks.
     pub quit: Option<usize>,

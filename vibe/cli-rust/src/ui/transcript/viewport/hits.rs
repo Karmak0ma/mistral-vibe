@@ -27,6 +27,35 @@ pub(super) fn push_header(
     y + 2
 }
 
+/// Whether a rail leads the entry's rows, chrome which a selection leaves out: a `/btw` thread's `│` or a `Worked for` one.
+pub(in crate::ui::transcript) fn railed(
+    expansion: &entry::ExpansionView<'_>,
+    value: &TranscriptEntry<'_>,
+) -> bool {
+    expansion.details.is_some_and(|step| step.expanded) || crate::side_question::in_thread(value.id)
+}
+
+/// Register the gutters of a card's diff rows, before the entry's own chrome: a row's first range counts.
+pub(in crate::ui::transcript) fn push_card_gutters(
+    chrome: &mut Vec<RowChrome>,
+    value: &TranscriptEntry<'_>,
+    rendered: &entry::RenderedEntry,
+    (top, visible): (i32, Range<i32>),
+    railed: bool,
+) {
+    if value.card.is_none() {
+        return;
+    }
+    let indent = if railed { entry::DETAILS_INDENT } else { 0 };
+    let (border, _) = entry::chrome(value, true);
+    for &(line, gutter) in rendered.gutters() {
+        let y = top + line as i32;
+        if visible.contains(&y) {
+            chrome.push((y as u16, y as u16 + 1, indent, border, gutter));
+        }
+    }
+}
+
 /// Register the chrome and the outlines of an entry's rows `(rail, content, bottom)`, its columns starting at `left`.
 pub(super) fn push_edges(
     (chrome, outlines): (&mut Vec<RowChrome>, &mut Vec<Outline>),
@@ -35,14 +64,16 @@ pub(super) fn push_edges(
     expansion: &entry::ExpansionView<'_>,
     value: &TranscriptEntry<'_>,
 ) {
-    let railed = expansion.details.is_some_and(|step| step.expanded);
     let visible = expansion.content_visible(value);
-    let own = visible.then(|| entry::chrome(value, expansion.entry || expansion.preview > 0));
-    // A /btw thread's `│` rail is chrome like a `Worked for` one: a selection leaves it out.
-    let side = crate::side_question::in_thread(value.id);
-    push_chrome(chrome, rows, railed || side, own.unwrap_or_default());
+    let own = visible.then(|| entry::chrome(value, expansion.shows_result()));
+    push_chrome(
+        chrome,
+        rows,
+        railed(expansion, value),
+        own.unwrap_or_default(),
+    );
     let rail = (expansion.details)
-        .filter(|_| railed)
+        .filter(|step| step.expanded)
         .map(|step| &step.details.key);
     let group = (value.group.as_ref())
         .filter(|_| visible)

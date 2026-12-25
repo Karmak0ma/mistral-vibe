@@ -76,6 +76,8 @@ pub fn reveal(app: &mut App, hit: &Hit) {
             } else {
                 app.view.expanded.insert(hit.entry_id.to_string());
             }
+        } else if hit.when_closed {
+            app.view.expanded.remove(hit.entry_id.as_ref());
         }
     }
     if app.view.expanded != before {

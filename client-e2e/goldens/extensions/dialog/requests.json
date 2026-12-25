@@ -1,0 +1,18 @@
+[
+ {
+  "method": "extensions/command",
+  "params": {
+   "args": "now",
+   "name": "deploy",
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ },
+ {
+  "method": "extensions/ui/answer",
+  "params": {
+   "answer": "production",
+   "dialogId": "dialog-1",
+   "sessionId": "00000000-0000-4000-8000-000000000001"
+  }
+ }
+]

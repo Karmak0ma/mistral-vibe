@@ -8,23 +8,27 @@ use super::{push_description, push_fields, MAX_EAGER_DETAIL_BYTES};
 use crate::server::{FileEditEffectOccurrence, FileEditEffectOutput};
 use crate::ui::{theme, transcript::diff};
 
+/// The rows of the open approval's diff, before they wrap, and the theme they are drawn in.
+pub type DiffCache = Option<(usize, Vec<diff::DiffRow>)>;
+
 pub(super) fn push(
     rows: &mut Builder,
     input: &Value,
     preview: Option<&FileEditEffectOutput>,
+    cache: &mut DiffCache,
     width: u16,
 ) {
     push_fields(rows, input, &["filePath"], true, width);
     rows.push(Line::default());
     if let Some(output) = preview {
         if output_bytes(output) <= MAX_EAGER_DETAIL_BYTES {
-            push_diff(rows, output, width);
+            push_diff(rows, output, cache, width);
         } else {
             push_large_output(rows, output, width);
         }
     } else if edit_bytes(input) <= MAX_EAGER_DETAIL_BYTES {
         if let Some(output) = edit_input(input) {
-            push_diff(rows, &output, width);
+            push_diff(rows, &output, cache, width);
         }
     } else {
         push_large_input(rows, input, width);
@@ -36,11 +40,17 @@ pub(super) fn push(
     }
 }
 
-fn push_diff(rows: &mut Builder, output: &FileEditEffectOutput, width: u16) {
-    let occurrences = diff::occurrences(output);
-    let language = diff::language(&output.file);
-    for row in diff::render_edit_diff(&occurrences, language) {
-        for (spans, _) in diff::wrap_row(&row, width) {
+fn push_diff(rows: &mut Builder, output: &FileEditEffectOutput, cache: &mut DiffCache, width: u16) {
+    let theme = theme::active_index();
+    let build = || {
+        let language = diff::language(&output.file);
+        diff::render_edit_diff(&diff::occurrences(output), language)
+    };
+    if cache.as_ref().is_none_or(|(drawn, _)| *drawn != theme) {
+        *cache = Some((theme, build()));
+    }
+    for row in cache.iter().flat_map(|(_, rows)| rows) {
+        for (spans, _) in diff::wrap_row(row, width) {
             rows.push(Line::from(diff::banded(&spans, row.band, width)));
             if rows.done() {
                 return;

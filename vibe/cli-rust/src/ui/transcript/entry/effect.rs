@@ -1,5 +1,7 @@
 //! Effect (tool call) header and the dispatch into its result body.
 
+mod preview;
+
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
@@ -15,6 +17,7 @@ use crate::selection::{fold, Fold};
 use crate::server::BodyLine;
 use crate::ui::markdown::LinkedLines;
 use crate::utils::{clean::clean_output, text};
+use preview::push_preview;
 
 pub(super) struct EffectView<'a> {
     /// Entry position and revision: the result-body cache key.
@@ -111,27 +114,18 @@ pub(super) fn push_effect(
     let mut spans = vec![Span::styled(marker, marker_style)];
     if let Some(card) = card {
         let rev = rev.wrapping_mul(2).wrapping_add(u64::from(expanded));
-        let build = || {
+        // The card may be from before the call failed, and must not hide that it did.
+        let shows_result = effect.failed() || (expanded && card.expanded.is_none());
+        let result = cached(cache, (index, rev, width), || {
             let mut result = LinkedLines::default();
             if !expanded || card.expanded.is_some() {
                 card::push_rows(&mut result, card, expanded, width);
             }
-            // The card may be from before the call failed, and must not hide that it did.
-            let failed = effect.is_terminal() && effect.status() != Some("completed");
-            match preview {
-                _ if !failed && !(expanded && card.expanded.is_none()) => {}
-                0 => push_result(&mut result, effect, &body(), width),
-                rows => push_preview(&mut result, effect, &body(), width, rows),
+            if shows_result {
+                push_body(&mut result, effect, &body(), width, preview);
             }
             result
-        };
-        let result = match cache {
-            Some(cache) => {
-                let prepared = cache.prepare_lines(index, rev, width, theme::active_index(), build);
-                prepared.linked().clone()
-            }
-            None => build(),
-        };
+        });
         card::push(lines, card, spans, result, width);
         return;
     }
@@ -217,23 +211,14 @@ pub(super) fn push_effect(
         between.push_folded(line, fold);
     }
     let mut result = LinkedLines::default();
-    let build = || {
-        let mut result = LinkedLines::default();
-        match preview {
-            0 => push_result(&mut result, effect, &body(), width),
-            rows => push_preview(&mut result, effect, &body(), width, rows),
-        }
-        result
-    };
-    match cache.filter(|_| shown) {
-        Some(cache) => {
-            // The preview and the whole result of one revision are two bodies.
-            let rev = rev.wrapping_add((preview as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F));
-            let prepared = cache.prepare_lines(index, rev, width, theme::active_index(), build);
-            result.append(prepared.linked().clone());
-        }
-        None if shown => result = build(),
-        None => {}
+    if shown {
+        // The preview and the whole result of one revision are two bodies.
+        let rev = rev.wrapping_add((preview as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F));
+        result = cached(cache, (index, rev, width), || {
+            let mut result = LinkedLines::default();
+            push_body(&mut result, effect, &body(), width, preview);
+            result
+        });
     }
     // A body's border climbs through those rows up to the header's arrow.
     let gutter = if result.is_empty() {
@@ -246,53 +231,30 @@ pub(super) fn push_effect(
     lines.append(result);
 }
 
-/// At most `rows` rows of the result, and one that counts the lines left out. A command and a
-/// call still running show their end, where the outcome and the news are; the others their start.
-fn push_preview(
+/// The lines of `build`, from the cache when this entry, revision and width has them.
+fn cached(
+    cache: Option<&mut crate::ui::markdown::MarkdownCache>,
+    (index, rev, width): (usize, u64, u16),
+    build: impl FnOnce() -> LinkedLines,
+) -> LinkedLines {
+    let Some(cache) = cache else {
+        return build();
+    };
+    let prepared = cache.prepare_lines(index, rev, width, theme::active_index(), build);
+    prepared.linked().clone()
+}
+
+/// The result, or with `preview` only that many rows of it.
+fn push_body(
     lines: &mut LinkedLines,
     effect: &crate::server::EffectEntry,
     body: &[BodyLine],
     width: u16,
-    rows: usize,
+    preview: usize,
 ) {
-    let end = effect.kind() == Some("shell") || !effect.is_terminal();
-    // Only the lines that can show are wrapped and highlighted: a result can have thousands.
-    // Edits and todos draw rows of their own instead of the body.
-    let own_rows = effect.file_edit_output().is_some() || effect.todo_rows().is_some();
-    let dropped = match own_rows {
-        true => 0,
-        false => body.len().saturating_sub(rows + 2),
-    };
-    let body = match end {
-        true => &body[dropped..],
-        false => &body[..body.len() - dropped],
-    };
-    let mut result = LinkedLines::default();
-    push_result(&mut result, effect, body, width);
-    let cut = result.len().saturating_sub(rows);
-    // One line more takes the same room as the row that would count it.
-    if cut <= 1 {
-        lines.append(result);
-        return;
-    }
-    let style = theme::muted_style();
-    let note = |border, what| {
-        Line::from(vec![
-            border,
-            Span::styled(format!("… {} {what} lines", dropped + cut), style),
-        ])
-    };
-    match end {
-        true => {
-            result.retain(|index, _| index >= cut);
-            lines.push(note(prefix(false, style), "earlier"));
-            lines.append(result);
-        }
-        false => {
-            result.retain(|index, _| index < rows);
-            lines.append(result);
-            lines.push(note(prefix(true, style), "more"));
-        }
+    match preview {
+        0 => push_result(lines, effect, body, width),
+        rows => push_preview(lines, effect, body, width, rows),
     }
 }
 

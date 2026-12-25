@@ -192,6 +192,8 @@ impl ChatInput {
 #[derive(Default)]
 pub struct Session {
     pub session_id: Option<String>,
+    /// The ids this same conversation had before a compaction or a cleared context moved it on.
+    former_ids: HashSet<String>,
     /// The in-progress turn's id (from `turn/started`), needed to interrupt it. Write it only through `App::set_active_turn`.
     pub active_turn_id: Option<String>,
     /// An interrupt before any answer: once the turn completes, rewind it and refill the input.
@@ -1143,8 +1145,22 @@ impl App {
         self.session.session_id.as_deref() == Some(session_id)
     }
 
+    /// Whether `session_id` is the conversation shown, also by an id it had before a handoff.
+    pub fn is_conversation(&self, session_id: &str) -> bool {
+        self.is_session(session_id) || self.session.former_ids.contains(session_id)
+    }
+
+    /// The conversation shown goes on in session `session_id`.
+    pub fn follow_handoff(&mut self, session_id: String) {
+        let mut former = std::mem::take(&mut self.session.former_ids);
+        former.extend(self.session.session_id.clone());
+        self.set_session_id(session_id);
+        self.session.former_ids = former;
+    }
+
     pub fn set_session_id(&mut self, session_id: String) {
         if self.session.session_id.as_deref() != Some(session_id.as_str()) {
+            self.session.former_ids.clear();
             self.terminal_notifier.drop_run_report();
             self.branch_app = Default::default();
             crate::program_status::reset_shell(self);
@@ -1381,8 +1397,7 @@ impl App {
         );
     }
 
-    /// Apply `transcript_preview_lines`. A change starts from its default folds: the same ids mean
-    /// "folded" with previews and "open" without for reasoning, so the old set would read reversed.
+    /// Apply `transcript_preview_lines`; a change resets the folds, whose ids then mean the opposite.
     pub fn set_transcript_preview(&mut self, rows: usize) {
         self.subagents.transcripts.set_preview_rows(rows);
         if self.view.transcript.set_preview_rows(rows) {

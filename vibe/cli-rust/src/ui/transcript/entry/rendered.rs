@@ -85,6 +85,12 @@ impl RenderedEntry {
             .map_or(self.lines.gaps(), |prepared| prepared.linked().gaps())
     }
 
+    pub(in crate::ui::transcript) fn gutters(&self) -> &[(usize, u16)] {
+        self.prepared
+            .as_ref()
+            .map_or(self.lines.gutters(), |prepared| prepared.linked().gutters())
+    }
+
     pub(in crate::ui::transcript) fn prewrapped(&self, width: u16) -> bool {
         self.prepared.as_ref().map_or_else(
             || {

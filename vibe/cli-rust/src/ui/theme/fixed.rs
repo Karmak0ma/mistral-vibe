@@ -73,9 +73,7 @@ pub(crate) fn tip_style() -> Style {
     super::muted_style()
 }
 
-/// Behind an added or a removed diff row, and behind the words that changed in it, under an ANSI
-/// theme. That theme does not know the terminal's background, so nothing can be blended with it:
-/// these read on any dark or any light one. `None` when the terminal cannot show them.
+/// Behind a diff row and its changed words in an ANSI theme, on any terminal background; `None` when it cannot show them.
 pub fn diff_tint(added: bool) -> Option<(Color, Color)> {
     const GREEN: [(Color, Color); 2] = [
         (Color::Rgb(0xDA, 0xFB, 0xE1), Color::Rgb(0x9B, 0xE9, 0xA8)),

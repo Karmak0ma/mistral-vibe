@@ -2,6 +2,8 @@
 
 mod detail;
 
+pub use detail::DiffCache;
+
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -171,6 +173,7 @@ fn rows(app: &mut App, width: u16, max_rows: u16, can_draw_box: bool) -> Approva
         detail::window(
             &callback.detail,
             app.approval.detail_preview.as_ref(),
+            &mut app.approval.detail_diff,
             detail_width,
             detail_scroll,
             detail_capacity,
@@ -185,6 +188,7 @@ fn rows(app: &mut App, width: u16, max_rows: u16, can_draw_box: bool) -> Approva
         detail_rows = detail::window(
             &callback.detail,
             app.approval.detail_preview.as_ref(),
+            &mut app.approval.detail_diff,
             width.saturating_sub(u16::from(scrollbar)),
             detail_scroll,
             detail_capacity,
