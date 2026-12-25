@@ -75,6 +75,18 @@ def _callers(messages: Sequence[Message]) -> dict[str, int]:
     }
 
 
+def append_private(path: Path, lines: str) -> None:
+    """Add ``lines`` in one write. They hold what the conversation held, so only the
+    user may read them.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    handle = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.write(handle, lines.encode("utf-8", "replace"))
+    finally:
+        os.close(handle)
+
+
 class EntryLog:
     """The entries of one session, in a JSON Lines file that is only appended to."""
 
@@ -250,12 +262,6 @@ class EntryLog:
         lines = "".join(json.dumps(item) + "\n" for item in self._unsaved)
         if self._torn:
             lines = "\n" + lines
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # Entries hold what the conversation held: only the user may read them.
-        handle = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        try:
-            os.write(handle, lines.encode())
-        finally:
-            os.close(handle)
+        append_private(path, lines)
         self._torn = False
         self._unsaved.clear()

@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 import json
-import os
 from pathlib import Path
 import time
 from typing import Final
@@ -18,6 +17,7 @@ from typing import Final
 from pydantic import ValidationError
 
 from vibe.app_server.protocol import ExtensionCardChange, ExtensionCardView
+from vibe.extensions._entry_log import append_private
 from vibe.observability.logging import logger
 
 # No extension has a name that begins with an underscore, so none has this file.
@@ -78,14 +78,7 @@ class SavedCards:
             for call in sorted(unsaved)
         )
         try:
-            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-            # Only for the user, like the conversation itself.
-            flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
-            handle = os.open(folder / FILENAME, flags, 0o600)
-            try:
-                os.write(handle, lines.encode("utf-8", "replace"))
-            finally:
-                os.close(handle)
+            append_private(folder / FILENAME, lines)
         except OSError:
             logger.warning("Could not save how tool calls look", exc_info=True)
 

@@ -57,9 +57,7 @@ _CODE_DETAIL = (
 
 def account_commands() -> ExtensionAPI:
     api = ExtensionAPI(name=NAME, data_dir=Path())
-    hint = (
-        "[" + "|".join([_MISTRAL, "claude", CHATGPT, COPILOT, ANTHROPIC, OPENAI]) + "]"
-    )
+    hint = f"[{'|'.join(_typed_names())}]"
     for name, description, run in (
         ("login", "Sign in to a model provider", _login),
         ("logout", "Sign out of a model provider", _logout),
@@ -126,7 +124,9 @@ async def _chosen(
     if named:
         provider = _ALIASES.get(named.lower(), named.lower())
         if provider not in _LABELS:
-            session.notify(f"{named} is not a provider. Choose one of: {_names()}.")
+            session.notify(
+                f"{named} is not a provider. Choose one of: {', '.join(_typed_names())}."
+            )
             return None
         return provider
     labels = {_LABELS[provider]: provider for provider in providers}
@@ -134,8 +134,10 @@ async def _chosen(
     return None if answer is None else labels[answer]
 
 
-def _names() -> str:
-    return ", ".join([_MISTRAL, "claude", CHATGPT, COPILOT, ANTHROPIC, OPENAI])
+def _typed_names() -> list[str]:
+    """What the user can write after the command: the short name where there is one."""
+    short = {provider: alias for alias, provider in _ALIASES.items()}
+    return [short.get(provider, provider) for provider in _LABELS]
 
 
 async def _login_claude_code() -> CommandResult:
