@@ -243,7 +243,9 @@ KNOWN_MODELS: Sequence[KnownModelRow] = (
     (_claude("claude-haiku-5-5"), _claude_model(can_turn_off=True)),
     (
         _claude(
+            "claude-opus-5-6",
             "claude-opus-5-5",
+            "claude-sonnet-5-6",
             "claude-sonnet-5-5",
             "claude-fable-5-1",
             "claude-fable-5-2",
@@ -355,7 +357,9 @@ _DEFAULT_MAX_IMAGES: Mapping[WireFormat, int] = {
 # follows the same history, and accepts `thinking.block_binding` to drop a stale
 # block instead of failing. Other models reject the field.
 _BINDS_THINKING_BLOCKS = _claude(
+    "claude-opus-5-6",
     "claude-opus-5-5",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
     "claude-fable-5-1",
@@ -373,7 +377,9 @@ def binds_thinking_blocks(model: str) -> bool:
 # non-default `top_p` with HTTP 400, whether thinking is enabled or not.
 _REJECTS_TOP_P = _claude(
     "claude-haiku-5-5",
+    "claude-opus-5-6",
     "claude-opus-5-5",
+    "claude-sonnet-5-6",
     "claude-sonnet-5-5",
     "claude-fable-5-1",
     "claude-fable-5-2",
