@@ -328,6 +328,7 @@ from vibe.app_server._hook_process import (
     HostHookResult,
     run_host_hook_command,
 )
+from vibe.app_server._hook_runner import is_described_image
 from vibe.app_server._host import config_schema_response
 from vibe.app_server._host_effect_rows import (
     HostEffectRows,
@@ -26225,8 +26226,11 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             return params
         message = list(params.message)
         for index, block in enumerate(message):
-            # The first text is what the user typed, before the files and skills.
-            if isinstance(block, TextContentBlock):
+            # The first text is what the user typed, before the files and skills. Only
+            # an image can come sooner, which is text once it was described.
+            if isinstance(block, TextContentBlock) and not is_described_image(
+                block.text
+            ):
                 text = await harness_call(
                     extensions.hooks.steered_input(self.session_id, block.text)
                 )

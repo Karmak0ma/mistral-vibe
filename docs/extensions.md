@@ -108,6 +108,10 @@ brings, and the conversation then shows the text of a `ReplaceText`. After a `Bl
 does not join: one from the queue stays there until it starts a turn, when `input` sees it
 again. So does one whose turn ended meanwhile. Messages of extensions are not reported.
 
+For a message that starts a turn, `text` also holds the files and skills it brings, and a
+`ReplaceText` takes the place of all of it. To change only what the user typed, replace
+that part of `text` and keep the rest.
+
 `turn_end` runs before the turn is over, and not at all for one that was interrupted or
 failed. `turn_settled` comes after every turn of a main session, not of a subagent.
 

@@ -154,6 +154,7 @@ from mistralai_vibe_local_harness.vibe._history import (
     history_window,
     map_entries,
 )
+from mistralai_vibe_local_harness.vibe._hook_runner import typed_text_index
 from mistralai_vibe_local_harness.vibe._local_actions import (
     ApprovalAnswer,
     ApprovalDenial,
@@ -2997,17 +2998,10 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         record = self._turn_queue.require_steerable_record(params.queue_item_id)
         content = _queued_steer_content(record)
         # What the user typed. Later blocks are the files and skills it brings.
-        typed = next(
-            (
-                (index, block)
-                for index, block in enumerate(content)
-                if isinstance(block, RustTextContentBlock)
-            ),
-            None,
-        )
-        if typed is None:
+        index = typed_text_index(content, RustTextContentBlock)
+        if index is None:
             return None
-        index, block = typed
+        block = cast(RustTextContentBlock, content[index])
         try:
             text = await handler(self._session_id, block.text)
         except SteeredInputRefusedError:

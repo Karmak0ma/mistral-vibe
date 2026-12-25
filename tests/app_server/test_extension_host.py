@@ -39,6 +39,7 @@ from mistralai_vibe_local_harness.vibe._context_projection import (
     read_context_answer,
 )
 from mistralai_vibe_local_harness.vibe._mcp_apps import MCPAppToolDenied
+from mistralai_vibe_local_harness.vibe._session import UnifiedHarnessSessionBackend
 from vibe.app_server._extension_host import (
     EXTENSION_GROUP,
     ExtensionHost,
@@ -50,13 +51,16 @@ from vibe.app_server._extension_ui import ExtensionDisplay
 from vibe.app_server._open_sessions import OpenSessions
 from vibe.app_server._tool_calls import ToolCall, ToolFailed, ToolSucceeded
 from vibe.app_server._unified_harness_backend_adapter import (
+    UnifiedHarnessBackendAdapter,
     UnifiedHarnessBackendHostAdapter,
 )
+from vibe.app_server.models import TextContentBlock
 from vibe.app_server.protocol import (
     ExtensionLineView,
     ExtensionMeterView,
     ExtensionUiInputParams,
     ExtensionUiState,
+    TurnSteerParams,
 )
 from vibe.extensions import (
     Block,
@@ -1223,3 +1227,50 @@ async def test_a_reload_reaches_the_other_open_sessions() -> None:
     await sessions.extensions_reloaded("a")
 
     assert sorted(derived) == ["b", "c"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("text", ["look at this", None])
+async def test_a_steered_image_is_not_taken_for_what_the_user_typed(
+    tmp_path: Path, text: str | None
+) -> None:
+    """For a model without vision its description comes as text, where the image was."""
+    shouts = ExtensionAPI("shouts", tmp_path)
+    shouts.on("input")(lambda event, session: ReplaceText(event.text.upper()))
+    host = ExtensionHost([shouts])
+    sessions = _Sessions(tmp_path)
+    host.serve(sessions.facts)
+    image = '<image alias="a.png">\na cat\n</image>'
+    texts = [image] if text is None else [image, text]
+    expected = [image] if text is None else [image, text.upper()]
+
+    adapter: Any = SimpleNamespace(
+        _context=SimpleNamespace(extensions=host), session_id="one"
+    )
+    steered = await UnifiedHarnessBackendAdapter._shown_to_extensions(
+        adapter,
+        TurnSteerParams(
+            session_id="one",
+            expected_turn_id="turn",
+            message=[TextContentBlock(text=each) for each in texts],
+        ),
+    )
+
+    content = [RustTextContentBlock(text=each) for each in texts]
+    entry = SimpleNamespace(role="user", content=content)
+    queue = SimpleNamespace(
+        steer_receipt=lambda item: None,
+        require_steerable_record=lambda item: SimpleNamespace(prepared_entries=[entry]),
+    )
+    backend: Any = SimpleNamespace(
+        _action_adapter=SimpleNamespace(hook_configuration=(host.hooks.handlers(),)),
+        _turn_queue=queue,
+        _session_id="one",
+        active_turn_id="turn",
+    )
+    params: Any = SimpleNamespace(expected_turn_id="turn", queue_item_id="item")
+    checked = await UnifiedHarnessSessionBackend._check_queued_steer(backend, params)
+    queued = content if checked is None else checked[1]
+
+    assert [getattr(block, "text", None) for block in steered.message] == expected
+    assert [getattr(block, "text", None) for block in queued] == expected
