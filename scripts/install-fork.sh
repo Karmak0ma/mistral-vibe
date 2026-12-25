@@ -8,7 +8,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # By the program file: a command line can name the folder without being a vibe.
-if readlink /proc/[0-9]*/exe 2>/dev/null | grep -q '/uv/tools/mistral-vibe/'; then
+# Not as a pipe in the condition: readlink fails for the processes of others, which
+# pipefail would take for "none is running".
+running="$(readlink /proc/[0-9]*/exe 2>/dev/null | grep '/uv/tools/mistral-vibe/' || true)"
+if [ -n "$running" ]; then
   echo "A vibe is running. Close it first." >&2
   exit 1
 fi
