@@ -68,6 +68,27 @@ def save_account(name: str, account: Account) -> None:
         _write({**read_accounts(), name: account})
 
 
+def add_models(name: str, seen: Account, offered: list[dict[str, Any]]) -> bool:
+    """Add what the plan offers now to the account ``seen`` before asking it.
+
+    Nothing is taken away: the user did not ask for this, and a session whose model is
+    gone cannot run. Only a sign-in makes the list anew. Returns whether it changed.
+    """
+    known = seen.get("models") or []
+    names = {_plain(model["id"]) for model in offered}
+    models = offered + [model for model in known if _plain(model["id"]) not in names]
+    if models == known:
+        return False
+    with accounts_locked():
+        # The tokens may be newer by now, and after a sign-in or a sign-out in the
+        # meantime the list is about an account that is gone.
+        account = read_accounts().get(name)
+        if account is None or (account.get("models") or []) != known:
+            return False
+        save_account(name, {**account, "models": models})
+    return True
+
+
 def remove_account(name: str) -> bool:
     with accounts_locked():
         accounts = read_accounts()
@@ -243,8 +264,7 @@ def _plan_model(provider: str, offered: Mapping[str, Any]) -> dict[str, Any]:
     """A model as the plan's own list names it."""
     maker = ANTHROPIC if provider == CLAUDE_CODE else OPENAI
     route = offered["id"]
-    # The part in brackets is how Claude Code is asked for the large window.
-    plain = route.removesuffix("[1m]")
+    plain = _plain(route)
     known = {facts["id"]: facts for facts in known_models()[maker]}.get(plain)
     if known is None:
         known = {**_NEWER[provider], "name": offered["name"], "images": True}
@@ -253,6 +273,11 @@ def _plan_model(provider: str, offered: Mapping[str, Any]) -> dict[str, Any]:
         if offered.get("levels"):
             known["levels"] = offered["levels"]
     return {**_model(provider, {**known, "id": plain}), "name": route}
+
+
+def _plain(route: str) -> str:
+    # The part in brackets is how Claude Code is asked for the large window.
+    return route.removesuffix("[1m]")
 
 
 @cache
@@ -272,6 +297,7 @@ __all__ = [
     "AccountError",
     "account_configuration",
     "accounts_locked",
+    "add_models",
     "copilot_default_base",
     "is_account_model",
     "known_models",

@@ -115,7 +115,7 @@ class SignIn:
             "refresh": github_token,
         }
         account |= _copilot_token(account)
-        account["models"] = [{"id": model} for model in _models(account)]
+        account["models"] = offered_models(account, switch_on=True)
         if not account["models"]:
             raise CopilotError("Your Copilot plan has no models that Vibe knows.")
         with accounts_locked():
@@ -176,11 +176,11 @@ def _copilot_token(account: Account) -> dict[str, Any]:
     return {"access": answer["token"], "expires": answer["expires_at"]}
 
 
-def _models(account: Account) -> list[str]:
+def offered_models(account: Account, *, switch_on: bool) -> list[dict[str, Any]]:
     """The models of this plan that Vibe knows how to ask.
 
     Some are off until the user accepts their terms, which in VS Code is a button.
-    Like pi, a sign-in switches them on.
+    Like pi, a sign-in switches them on; nothing the user did not start may do so.
     """
     base = copilot_api_base(account["access"]) or copilot_default_base(
         account["domain"]
@@ -213,8 +213,9 @@ def _models(account: Account) -> list[str]:
             for model in picked
             if _policy(model) == "unconfigured" and model["id"] in known
         ]
-        usable |= _switch_on(client, base, headers, waiting)
-        return sorted(usable & known)
+        if switch_on:
+            usable |= _switch_on(client, base, headers, waiting)
+        return [{"id": model} for model in sorted(usable & known)]
 
 
 def _policy(model: dict[str, Any]) -> str | None:
@@ -270,4 +271,4 @@ def _client() -> httpx2.Client:
     return httpx2.Client(verify=build_ssl_context(), timeout=30)
 
 
-__all__ = ["SIGN_IN_AGAIN", "CopilotError", "SignIn", "access_token"]
+__all__ = ["SIGN_IN_AGAIN", "CopilotError", "SignIn", "access_token", "offered_models"]

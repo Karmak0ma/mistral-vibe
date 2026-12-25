@@ -150,3 +150,41 @@ def test_login_makes_the_models_of_an_account_usable(
     assert accounts["anthropic"] == {"type": "api_key"}
     assert any("hello there" in json.dumps(body["messages"]) for body in asked)
     assert "claude-code" not in json.loads((home / "accounts.json").read_text())
+
+
+@pytest.mark.timeout(240)
+def test_a_new_model_of_a_plan_reaches_an_open_session(
+    setup_e2e_env: None,
+    e2e_workdir: Path,
+    spawned_vibe_process: SpawnedVibeProcessFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """*Do*: Open a session with a known plan; Claude Code answers only after that.
+    *Assert*: ``/model`` has the model it names, without a sign-in or a reload.
+    """
+    stand_in, program, go = tmp_path / "real", tmp_path / "claude", tmp_path / "go"
+    install_claude_code_stand_in(stand_in)
+    program.write_text(
+        f'#!/bin/sh\nwhile [ ! -e {go} ]; do sleep 0.1; done\nexec {stand_in} "$@"\n'
+    )
+    program.chmod(0o755)
+    monkeypatch.setenv("VIBE_CLAUDE_CODE_COMMAND", str(program))
+    accounts = Path(os.environ["VIBE_HOME"]) / "accounts.json"
+    known = [{"id": "claude-opus-5-5", "name": "Opus"}]
+    account = {"type": "claude-code", "plan": "max", "models": known}
+    accounts.write_text(json.dumps({"claude-code": account}))
+
+    with spawned_vibe_process(e2e_workdir) as (child, captured):
+        wait_for_session_ready(child, captured, timeout=60)
+        go.touch()
+        for _ in range(300):
+            drain_child_output(child, timeout=0.1)
+            if "claude-new-9" in accounts.read_text():
+                break
+        # The session takes the list just after the file has it.
+        drain_child_output(child, timeout=1)
+        child.send("/model")
+        wait_for_rendered_text(child, captured, needle="model", timeout=30)
+        child.send("\r")
+        wait_for_rendered_text(child, captured, needle="New (Claude plan)", timeout=30)

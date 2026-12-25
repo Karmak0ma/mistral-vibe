@@ -19,6 +19,10 @@ models in `/model`. The conversation goes on when you change the model.
 `/login` works in an open session, so the very first start of Vibe still asks for a
 Mistral account.
 
+Each start of Vibe asks your plans in the background which models they have, and adds
+new ones to `/model` a few seconds later. It takes none away, so that a session does not
+lose its model; `/login ...` again makes the list anew.
+
 ## Claude subscription
 
 Anthropic lets a plan be used through its own program, so Vibe asks the models through
@@ -30,8 +34,7 @@ npm install -g @anthropic-ai/claude-code
 claude auth login
 ```
 
-and `/login claude` in Vibe. Run that again after your plan changes, or to get new
-models.
+and `/login claude` in Vibe. Run that again after your plan changes.
 
 - Claude Code keeps the login. Vibe does not read it.
 - Claude Code does not work on your files. It gets the conversation, passes one request
@@ -56,7 +59,7 @@ a computer without a browser, open the address elsewhere and paste the one it en
 This is OpenAI's
 [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
 for open-source programs. The tokens are in `~/.vibe/accounts.json`, which only you can
-read. `/login chatgpt` again reads the list of models again.
+read.
 
 ## GitHub Copilot subscription
 
@@ -73,8 +76,9 @@ uses it.
 
 - Some models are off until you accept their terms, which in VS Code is a button. A
   sign-in switches them on, for your GitHub account and not only for Vibe.
-- `/login copilot` again reads the list of models again. A model that Copilot offers but
-  Vibe does not know yet is left out.
+- `/login copilot` again also switches on models that came later: the background check
+  does not accept terms for you. A model that Copilot offers but Vibe does not know yet
+  is left out.
 - What you ask counts against your Copilot plan.
 
 ## API keys

@@ -10,15 +10,20 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 import pytest
 
+from tests.stubs.claude_code_stand_in import install_claude_code_stand_in
 from vibe.core.accounts import (
     CHATGPT,
+    CLAUDE_CODE,
+    COPILOT,
     account_configuration,
+    add_models,
     chatgpt,
     copilot,
     read_accounts,
     save_account,
 )
 from vibe.core.accounts.chatgpt import REDIRECT_URI, ChatGPTError, SignIn, access_token
+from vibe.core.accounts.refresh import refresh_models
 from vibe.core.config import ModelConfig, ProviderConfig, VibeConfigSchema
 
 
@@ -245,3 +250,53 @@ def test_a_personal_plan_without_picker_marks_has_the_models_that_are_on(
         copilot, "_INDIVIDUAL_BASE", "https://api.business.githubcopilot.com"
     )
     assert attempt.finish("gho") == 3
+
+
+def _ids(name: str) -> list[str]:
+    return [model["id"] for model in read_accounts()[name]["models"]]
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_adds_new_models_of_each_plan_and_takes_none_away(
+    github: _GitHub, home: Path
+) -> None:
+    copilot.SignIn.begin().finish("gho")
+    github.switched_on.clear()
+    github.models = [
+        _copilot_model("claude-sonnet-5.5"),
+        _copilot_model("claude-opus-5", policy="unconfigured"),
+    ]
+    old = [{"id": "claude-old", "name": "Old"}, {"id": "claude-new-9", "name": "9"}]
+    save_account(CLAUDE_CODE, {"type": "claude-code", "models": old})
+    # Its sign-in is incomplete, which must not stop the others.
+    save_account(CHATGPT, {"models": [{"id": "gpt-6.2-sol", "name": "Sol"}]})
+    program = home / "claude"
+    install_claude_code_stand_in(program)
+    environ = {"VIBE_CLAUDE_CODE_COMMAND": str(program), "PATH": "/usr/bin:/bin"}
+
+    assert await refresh_models(environ)
+
+    assert _ids(CLAUDE_CODE) == ["claude-sonnet-5-5", "claude-new-9[1m]", "claude-old"]
+    assert _ids(COPILOT) == ["claude-sonnet-5.5", "claude-opus-5.5", "gpt-6.2-sol"]
+    assert _ids(CHATGPT) == ["gpt-6.2-sol"]
+    # Accepting terms is for the user, at a sign-in.
+    assert github.switched_on == []
+    assert not await refresh_models(environ)
+
+
+def test_a_late_refresh_does_not_undo_a_sign_out_or_a_new_sign_in() -> None:
+    seen = {"access": "old", "models": [{"id": "a"}]}
+
+    assert not add_models(CHATGPT, seen, [{"id": "b"}])
+    assert read_accounts() == {}
+
+    save_account(CHATGPT, {"access": "new", "models": [{"id": "c"}]})
+    assert not add_models(CHATGPT, seen, [{"id": "b"}])
+
+    # Only the token was renewed.
+    save_account(CHATGPT, {"access": "new", "models": [{"id": "a"}]})
+    assert add_models(CHATGPT, seen, [{"id": "b"}])
+    assert read_accounts()[CHATGPT] == {
+        "access": "new",
+        "models": [{"id": "b"}, {"id": "a"}],
+    }

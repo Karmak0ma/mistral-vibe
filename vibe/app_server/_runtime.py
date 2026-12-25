@@ -17,6 +17,7 @@ from enum import StrEnum, auto
 from functools import partial
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import stat
@@ -1722,6 +1723,7 @@ class HarnessProcess:
         )
         self.plugin_catalog = PluginCatalogService()
         self._connector_warm_up: asyncio.Task[None] | None = None
+        self._model_refresh: asyncio.Task[None] | None = None
 
     def _local_harness_host(self) -> Any:
         if self._experimental_harness_host is None:
@@ -1890,6 +1892,23 @@ class HarnessProcess:
             return base_environ_for(environment)
         return _desktop_child_environ
 
+    def start_background_reads(self) -> None:
+        """What the client need not wait for, once it is connected."""
+        self.start_connector_warm_up()
+        if self._model_refresh is None and not self._closed:
+            self._model_refresh = asyncio.create_task(
+                self._refresh_account_models(), name="vibe-model-refresh"
+            )
+
+    async def _refresh_account_models(self) -> None:
+        from vibe.core.accounts.refresh import refresh_models
+
+        try:
+            if await refresh_models(os.environ):
+                await self.services.open_sessions.reload_config_files()
+        except Exception as exc:
+            logger.warning("Could not offer the new models: %s", exc)
+
     def start_connector_warm_up(self) -> None:
         """Fetch the connector catalog now, before any session needs it.
 
@@ -2052,10 +2071,16 @@ class HarnessProcess:
             if self._closed:
                 return
             self._closed = True
-        if (warm_up := self._connector_warm_up) is not None:
-            warm_up.cancel()
+        reads = [
+            task
+            for task in (self._connector_warm_up, self._model_refresh)
+            if task is not None
+        ]
+        for task in reads:
+            task.cancel()
+        if reads:
             # Not ``suppress``: a cancellation of ``close`` itself must still land.
-            await asyncio.wait([warm_up])
+            await asyncio.wait(reads)
         errors: list[BaseException] = []
         try:
             await self.imports.close()
@@ -4480,7 +4505,7 @@ async def create_harness_server(  # noqa: PLR0913 - one hook per own-channel use
         else process.services.turns_in_flight_peers,
         session_states=process.services.session_states,
         settled_callbacks=process.services.settled_callbacks,
-        on_initialized=process.start_connector_warm_up if warm_connectors else None,
+        on_initialized=process.start_background_reads if warm_connectors else None,
         invalidate_account=process.services.invalidate_account,
         refresh_experiments=process.services.open_sessions.refresh_experiments_for_auth_change,
         park_on_close=park_on_close,

@@ -17,6 +17,8 @@ class AccountsLayer(ConfigLayer[RawConfig]):
     """
 
     NAME = "accounts"
+    # Other Vibe processes, and the refresh of the model lists, write the file.
+    shared_store = True
 
     def __init__(self) -> None:
         super().__init__(name=self.NAME)

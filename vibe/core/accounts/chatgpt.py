@@ -108,7 +108,7 @@ class SignIn:
             },
             refused="OpenAI did not accept this sign-in. Run /login chatgpt again.",
         )
-        models = _models(tokens["access"])
+        models = offered_models(tokens["access"])
         save_account(
             CHATGPT,
             {
@@ -158,7 +158,7 @@ def _is_good(account: Account, refused: str | None) -> bool:
     )
 
 
-def _models(token: str) -> list[dict[str, Any]]:
+def offered_models(token: str) -> list[dict[str, Any]]:
     """The models of this account, in OpenAI's order."""
     with httpx2.Client(verify=build_ssl_context(), timeout=30) as client:
         response = client.get(
@@ -199,4 +199,11 @@ def _tokens(form: dict[str, str], *, refused: str) -> dict[str, Any]:
     }
 
 
-__all__ = ["REDIRECT_URI", "SIGN_IN_AGAIN", "ChatGPTError", "SignIn", "access_token"]
+__all__ = [
+    "REDIRECT_URI",
+    "SIGN_IN_AGAIN",
+    "ChatGPTError",
+    "SignIn",
+    "access_token",
+    "offered_models",
+]
