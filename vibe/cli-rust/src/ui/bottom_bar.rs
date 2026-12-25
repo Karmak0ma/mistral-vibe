@@ -96,7 +96,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
         lead: lead_width,
         status: status_width,
         quit: quit.as_ref().map(Line::width),
-        tokens: app.session.tokens,
+        tokens: crate::extension_ui::context_gauge(app),
         context_unmeasured: app.session.context_unmeasured
             && app.subagents.viewed_subagent_id.is_none(),
         usage,

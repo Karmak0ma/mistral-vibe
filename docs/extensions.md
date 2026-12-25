@@ -368,7 +368,8 @@ and not by the size of the history.
 small. Vibe then does not compact at its threshold, until a request goes out without
 it: also when the handler fails or the extension is gone. Vibe still compacts on
 `/compact`, when the model asks for it, and when the provider refuses a request as too
-long.
+long. The footer and `/context` meanwhile count against all that the model takes, not
+against the threshold, which does not apply.
 
 ## State
 

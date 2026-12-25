@@ -3462,6 +3462,7 @@ class HarnessProcess:
                     ),
                     auto_approve=options.auto_approve,
                     compaction_threshold=model_facts.agent.compaction_threshold,
+                    model_context_window=model_facts.agent.context_window,
                     credentials=self.credentials,
                 ),
                 skill_payloads=skills.payloads,
@@ -4851,7 +4852,7 @@ def build_runtime_snapshot(
     )
 
 
-def build_unified_runtime_snapshot(
+def build_unified_runtime_snapshot(  # noqa: PLR0913 - one per source of the snapshot
     config_orchestrator: ConfigOrchestrator[VibeConfigSchema],
     agents: AgentManager,
     *,
@@ -4862,6 +4863,7 @@ def build_unified_runtime_snapshot(
     hooks_count: int = 0,
     auto_approve: bool = False,
     compaction_threshold: int | None = None,
+    model_context_window: int | None = None,
     credentials: PlatformCredentialFactory | None = None,
 ) -> RuntimeSnapshot:
     """Project the layered config into the runtime state the client observes.
@@ -4930,6 +4932,9 @@ def build_unified_runtime_snapshot(
             cached_input_price_per_million=active_model.cached_input_price,
         ),
         context_window=compaction_threshold,
+        model_context_window=model_context_window
+        if extensions is not None and extensions.edits_context
+        else None,
         issues=runtime_issues,
         hooks_count=hooks_count,
         connectors=ConnectorCounts(),

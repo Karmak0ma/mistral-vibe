@@ -110,6 +110,23 @@ fn a_status_text_shortens_the_path_and_outlives_the_sessions_hint() {
     assert!(tiny.contains("ctx"), "{tiny:?}");
 }
 
+#[test]
+fn the_gauge_counts_against_the_whole_window_while_an_extension_holds_compactions() {
+    let mut app = app();
+    app.session.tokens = (23_000, 256_000);
+    let runtime = json!({"runtime": {"extensionsActive": true, "modelContextWindow": 1_000_000}});
+    extension_ui::apply_runtime(&mut app, &runtime);
+    assert_eq!(extension_ui::context_gauge(&app), (23_000, 256_000));
+
+    extension_ui::on_updated(&mut app, &json!({"holdsCompaction": true}));
+    assert_eq!(extension_ui::context_gauge(&app), (23_000, 1_000_000));
+    let footer = bottom_bar_row(&mut app, 100);
+    assert!(footer.contains("23k/1M"), "{footer:?}");
+
+    update(&mut app, &[], &[]);
+    assert_eq!(extension_ui::context_gauge(&app), (23_000, 256_000));
+}
+
 #[tokio::test]
 async fn a_shortcut_runs_its_command_and_other_keys_do_not() {
     let mut wired = Wired::generating();

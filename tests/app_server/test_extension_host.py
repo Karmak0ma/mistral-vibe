@@ -719,3 +719,30 @@ def test_a_shortcut_must_be_a_key_no_other_extension_has(tmp_path: Path) -> None
     assert [api.name for api in loaded] == ["one"]
     assert "'x' cannot be a shortcut" in problems[0].message
     assert "alt+s is another extension's" in problems[1].message
+
+
+@pytest.mark.asyncio
+async def test_the_client_learns_whether_vibe_compacts_by_itself(
+    tmp_path: Path,
+) -> None:
+    api = ExtensionAPI("demo", tmp_path)
+    answers = [EditMessages([], hold_compaction=True), EditMessages([])]
+
+    @api.on("context")
+    def context(event: ContextEvent, session: SessionContext) -> EditMessages:
+        return answers.pop(0)
+
+    host, sessions = ExtensionHost([api]), _Sessions(tmp_path)
+    lookup = sessions.facts
+    host.serve(lookup)
+    assert not sessions.display.read().holds_compaction
+
+    # Core waits for the first answer before it compacts, so this is no guess.
+    await host.start_session("one")
+    assert sessions.display.read().holds_compaction
+    await _project(host, _MESSAGES)
+    assert host.holds_compaction("one")
+
+    await _project(host, _MESSAGES)
+    assert not host.holds_compaction("one")
+    assert not sessions.display.read().holds_compaction

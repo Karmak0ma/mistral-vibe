@@ -97,12 +97,13 @@ class ExtensionUI:
         self, display: ExtensionDisplay, extension: str, *, main: bool
     ) -> None:
         self._display = display
-        self._main = main
+        self.main = main
         self._closed = False
         self.extension = extension
         self.status: str | None = None
         self.panel: ExtensionPanelView | None = None
         self.dialogs: dict[str, _Open] = {}
+        self.holds_compaction = False
 
     # What the extension calls, from any thread.
 
@@ -173,6 +174,11 @@ class ExtensionUI:
 
     # On the event loop.
 
+    def hold_compaction(self, holds: bool) -> None:
+        if holds != self.holds_compaction:
+            self.holds_compaction = holds
+            self._display.changed()
+
     def _open[T](self, dialog: _Open, answered: Future[T]) -> None:
         if not self.available:
             return dialog.answer(None)
@@ -193,13 +199,13 @@ class ExtensionUI:
         self._display.changed()
 
     def _set_status(self, status: str | None) -> None:
-        if self._closed or not self._main or status == self.status:
+        if self._closed or not self.main or status == self.status:
             return
         self.status = status
         self._display.changed()
 
     def _set_panel(self, panel: ExtensionPanelView | None) -> None:
-        if self._closed or not self._main or panel == self.panel:
+        if self._closed or not self.main or panel == self.panel:
             return
         self.panel = panel
         self._display.changed()
@@ -219,6 +225,7 @@ class ExtensionUI:
         self._closed = True
         self.status = None
         self.panel = None
+        self.holds_compaction = False
         self._display.end_screens(self)
         for dialog in list(self.dialogs.values()):
             dialog.answer(None)
@@ -339,6 +346,7 @@ class ExtensionDisplay:
             dialogs=[dialog.view for ui in uis for dialog in ui.dialogs.values()],
             panels=[ui.panel for ui in uis if ui.panel is not None],
             screen=next((each.view() for each in reversed(self._screens)), None),
+            holds_compaction=any(ui.main and ui.holds_compaction for ui in uis),
             cards=cards,
         )
 

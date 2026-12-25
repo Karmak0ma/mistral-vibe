@@ -29932,7 +29932,9 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             state,
             payload=payload,
             context_window=model_facts.context_window,
-            compaction_threshold=model_facts.compaction_threshold,
+            compaction_threshold=model_facts.context_window
+            if self._context.extensions.holds_compaction(session_id)
+            else model_facts.compaction_threshold,
         )
 
     async def _has_conversation_before(self, entry_id: str) -> bool:

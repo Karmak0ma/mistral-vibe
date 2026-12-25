@@ -446,8 +446,17 @@ class ExtensionHost:
             if answer is not None:
                 edits.extend(answer.edits)
                 hold_compaction = hold_compaction or answer.hold_compaction
+        if request.purpose == "agent":
+            running.ui.hold_compaction(hold_compaction)
         notices, running.notices[:] = list(running.notices), []
         return {"edits": edits, "notices": notices, "hold_compaction": hold_compaction}
+
+    def holds_compaction(self, session_id: str) -> bool:
+        """Whether an extension keeps Vibe from compacting this session by itself."""
+        session = self._sessions.get(session_id)
+        return session is not None and any(
+            running.ui.holds_compaction for running in session.running.values()
+        )
 
     async def end_session(self, root_session_id: str) -> None:
         """End a session and the subagents that ran under it."""
@@ -704,6 +713,8 @@ class ExtensionHost:
             ui=ui,
             shared=session.shared,
         )
+        # Core also takes it that way until the first answer tells.
+        ui.hold_compaction(bool(api.handlers.get("context")))
         running = _Running(api, context, ui, notices)
         # A handler that was already on its way during a reload finishes with the
         # old version. It must not take the place of the new one.

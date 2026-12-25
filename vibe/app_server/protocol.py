@@ -2453,7 +2453,13 @@ class RuntimeSnapshot(ProtocolModel):
     )
     tools: list[ToolSummary]
     stats: AgentStatsSnapshot
+    # Where a compaction starts by itself, which the client shows context use against.
     context_window: int
+    # What the model takes. Shown instead while an extension holds compactions, so it
+    # is set only with one that can.
+    model_context_window: int | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     issues: list[ConfigIssue]
     hooks_count: int
     connectors: ConnectorCounts
@@ -4471,6 +4477,8 @@ class ExtensionUiState(ProtocolModel):
     panels: list[ExtensionPanelView]
     # The one on top, when several are open.
     screen: ExtensionScreenView | None
+    # An extension manages the context, so Vibe does not compact it by itself.
+    holds_compaction: bool = False
     # By tool call. All of them in the answer to a read, and in an update only those
     # that changed since the last one: a session can have hundreds.
     cards: dict[str, ExtensionCardChange] = Field(default_factory=dict)

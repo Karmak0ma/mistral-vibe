@@ -22,6 +22,10 @@ use crate::server::{
 pub struct State {
     /// Whether the server has extensions. Without them there is nothing to ask it for.
     active: bool,
+    /// What the model takes, when an extension can hold compactions.
+    model_window: Option<u64>,
+    /// Whether one does now.
+    holds_compaction: bool,
     /// One text per extension that has one.
     pub status: Vec<String>,
     /// Dialogs answered here that the server may still list, as its state can cross the answer.
@@ -125,6 +129,7 @@ impl Row {
 
 /// An `extensions/ui/read` answer or the params of `extensions/ui/updated`.
 #[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Shown {
     #[serde(default)]
     status: Vec<String>,
@@ -134,6 +139,8 @@ pub struct Shown {
     panels: Vec<Panel>,
     #[serde(default)]
     screen: Option<screen::Screen>,
+    #[serde(default)]
+    holds_compaction: bool,
     /// Those that changed; in the answer to a read, all.
     #[serde(default)]
     cards: Cards,
@@ -189,6 +196,18 @@ pub fn apply_runtime(app: &mut App, runtime: &Value) {
         .pointer("/runtime/extensionsActive")
         .and_then(Value::as_bool)
         .unwrap_or_default();
+    app.extension_ui.model_window = runtime
+        .pointer("/runtime/modelContextWindow")
+        .and_then(Value::as_u64);
+}
+
+/// The context tokens in use, and how many there can be: until Vibe compacts, or all the model
+/// takes while an extension keeps Vibe from that.
+pub fn context_gauge(app: &App) -> (u64, u64) {
+    let (used, limit) = app.session.tokens;
+    let state = &app.extension_ui;
+    let window = state.model_window.filter(|_| state.holds_compaction);
+    (used, window.unwrap_or(limit))
 }
 
 /// Ask the server what extensions show in the session just opened, which also tells it that
@@ -243,6 +262,7 @@ fn show(app: &mut App, shown: Shown) {
     let state = &mut app.extension_ui;
     state.status = shown.status;
     state.panels = shown.panels;
+    state.holds_compaction = shown.holds_compaction;
     let top = shown.screen.as_ref().map(|screen| screen.id.as_str());
     state.closed.retain(|id| Some(id.as_str()) == top);
     let open = |screen: &screen::Screen| !state.closed.contains(&screen.id);
