@@ -21,11 +21,12 @@ after the user stopped a turn. A message past them takes the third way.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Coroutine, Sequence
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from concurrent.futures import Future
+from dataclasses import dataclass, field
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final, Protocol
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -76,8 +77,14 @@ from vibe.extensions import (
 from vibe.user_content import UserDisplayContent
 
 if TYPE_CHECKING:
-    from vibe.app_server._unified_harness_backend_adapter import (
-        UnifiedHarnessBackendAdapter,
+    from vibe.app_server._runtime import UnifiedSessionContext
+    from vibe.app_server._session_backend_port import SessionBackendResult
+    from vibe.app_server._session_commands import SessionCommands
+    from vibe.app_server._wake_entry import WakeEntry
+    from vibe.app_server.protocol import (
+        RuntimeSnapshot,
+        TurnInterruptResponse,
+        TurnStartParams,
     )
 
 logger = logging.getLogger(__name__)
@@ -101,12 +108,62 @@ _NOT_THE_USER: Final[JsonObject] = {FROM_SESSION_META_KEY: {"role": "peer"}}
 class _Message:
     text: str
     wake: bool
+    # What `send` returned. Running from the start, so that nobody can cancel it.
+    taken: Future[None] = field(default_factory=Future)
+
+    def __post_init__(self) -> None:
+        self.taken.set_running_or_notify_cancel()
+
+    def lose(self, why: Exception) -> None:
+        self.taken.set_exception(why)
+
+
+class ExtendedSession(Protocol):
+    """All that extensions get of a root session. Its adapter has it."""
+
+    _closed: bool
+    _subscription_tasks: set[asyncio.Task[None]]
+
+    @property
+    def session_id(self) -> str: ...
+    @property
+    def active_turn_id(self) -> str | None: ...
+    @property
+    def ephemeral(self) -> bool: ...
+    @property
+    def _context(self) -> UnifiedSessionContext: ...
+    @property
+    def _running(self) -> Any: ...
+    @property
+    def _runtime(self) -> RuntimeSnapshot: ...
+    @property
+    def _commands(self) -> SessionCommands: ...
+    @property
+    def _wake_entry(self) -> WakeEntry: ...
+    @property
+    def _scheduled_loops_enabled(self) -> bool: ...
+
+    def _cwd_path(self) -> Path: ...
+    def _active_selection_names(self) -> tuple[str | None, str | None]: ...
+    def _publish_notice(self, message: str) -> None: ...
+    async def _read_history_entries(self) -> list[PublicHistoryEntry]: ...
+    async def _prepare_subscription_turn(self) -> None: ...
+    async def _start_subscription_turn(
+        self, params: TurnStartParams
+    ) -> Callable[[], Awaitable[None]] | None: ...
+    async def _inject_message_without_turn(
+        self, params: SessionMessageInjectParams, content_meta: JsonObject | None = None
+    ) -> Any | None: ...
+    async def _save_after_injected_message(self, *, was_ephemeral: bool) -> None: ...
+    async def interrupt_turn(
+        self, params: TurnInterruptParams, *, reason: str | None = None
+    ) -> SessionBackendResult[TurnInterruptResponse]: ...
 
 
 class ExtensionMessages(SessionFollowerConsumer):
     """The ``SessionControl`` of one root session."""
 
-    def __init__(self, adapter: UnifiedHarnessBackendAdapter) -> None:
+    def __init__(self, adapter: ExtendedSession) -> None:
         self._adapter = adapter
         # None in a session that no event loop runs yet: nothing can call it then.
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -190,8 +247,10 @@ class ExtensionMessages(SessionFollowerConsumer):
         asks = maybe_build_workspace_trust_prompt(folder, manager=store) is not None
         return "undecided" if asks else "untrusted"
 
-    def send(self, text: str, *, wake: bool) -> None:
-        self._from_any_thread().call_soon_threadsafe(self._post, _Message(text, wake))
+    def send(self, text: str, *, wake: bool) -> Future[None]:
+        message = _Message(text, wake)
+        self._from_any_thread().call_soon_threadsafe(self._post, message)
+        return message.taken
 
     def interrupt(self) -> None:
         self._from_any_thread().call_soon_threadsafe(self._interrupt)
@@ -252,8 +311,28 @@ class ExtensionMessages(SessionFollowerConsumer):
 
     def _post(self, message: _Message) -> None:
         self._pending.append(message)
-        if self._delivering is None or self._delivering.done():
-            self._delivering = self._spawn(self._deliver_all())
+        if self._delivering is None:
+            self._start_delivery()
+
+    def _start_delivery(self) -> None:
+        if self._adapter._closed:
+            self._lose_all()
+            return
+        self._delivering = self._spawn(self._deliver_all())
+        self._delivering.add_done_callback(self._delivery_ended)
+
+    def _delivery_ended(self, task: asyncio.Task[None]) -> None:
+        self._delivering = None
+        if task.cancelled():
+            self._lose_all()
+        elif self._pending:
+            # One batch could not be delivered. Those after it may be.
+            self._start_delivery()
+
+    def _lose_all(self) -> None:
+        lost, self._pending = self._pending, []
+        for message in lost:
+            message.lose(RuntimeError("the session closed before it took the message"))
 
     def _spawn(self, work: Coroutine[object, object, None]) -> asyncio.Task[None]:
         task = asyncio.create_task(logged(work, self._adapter.session_id))
@@ -271,12 +350,16 @@ class ExtensionMessages(SessionFollowerConsumer):
             except Exception as error:
                 # None of the ways will take it later either.
                 del self._pending[: len(batch)]
+                for message in batch:
+                    message.lose(error)
                 self._adapter._publish_notice(
                     f"An extension's message for the agent was lost: {error}"
                 )
                 raise
             if delivered:
                 del self._pending[: len(batch)]
+                for message in batch:
+                    message.taken.set_result(None)
             else:
                 await asyncio.sleep(_RETRY_S)
 

@@ -28,11 +28,13 @@ from tests.e2e.common import (
 from tests.e2e.mock_server import ChatCompletionsRequestPayload, StreamingMockServer
 
 _MAX_MESSAGES = 4
+# Enter in an empty prompt sends the oldest queued message to the running turn.
+_STEER = "\r"
 
 _EXTENSION = """
 import asyncio
 import json
-from vibe.extensions import Command, CommandResult, Tool
+from vibe.extensions import Block, Command, CommandResult, ReplaceText, Tool
 
 def extension(vibe):
     vibe.replaces_subagents = True
@@ -47,6 +49,20 @@ def extension(vibe):
         if session.state.get("endless"):
             session.send("and again")
 
+    @vibe.on("input")
+    def on_input(event, session):
+        if event.joins_turn:
+            log(session, "joins", event.text)
+        if event.joins_turn and "never" in event.text:
+            return Block("Not now.")
+        if "colour" in event.text:
+            return ReplaceText(event.text.replace("colour", "color"))
+
+    async def hold(call, session):
+        log(session, "holding", "")
+        while not (session.cwd / "go").exists():
+            await asyncio.sleep(0.05)
+
     async def wait(call, session):
         log(session, "waiting", "")
         await asyncio.sleep(120)
@@ -55,6 +71,7 @@ def extension(vibe):
         session.send("news for the running turn")
         return "told"
 
+    vibe.register_tool(Tool("hold", "Holds.", {"type": "object"}, hold))
     vibe.register_tool(Tool("wait", "Waits.", {"type": "object"}, wait))
     vibe.register_tool(Tool("tell", "Tells.", {"type": "object"}, tell))
 
@@ -89,7 +106,7 @@ def _model(
     messages = payload.get("messages", [])
     asked = next((m for m in reversed(messages) if m.get("role") == "user"), {})
     last = messages[-1] if messages else {}
-    for word in ("wait", "tell"):
+    for word in ("wait", "tell", "hold"):
         if f"please {word}" in _content(asked) and last.get("role") == "user":
             return single_tool_call_chunks(
                 call_id=f"call_{request_index}", tool_name=f"demo__{word}", arguments={}
@@ -97,9 +114,12 @@ def _model(
     return assistant_text_chunks(f"Reply to: {_content(asked)[-30:]}")
 
 
+# The app server has a queue of its own for the Session API, and the harness one.
+@pytest.mark.parametrize("session_api", ["true", "false"])
 @pytest.mark.timeout(400)
 @pytest.mark.parametrize("streaming_mock_server", [_model], indirect=True)
 def test_an_extension_controls_an_open_session(
+    session_api: str,
     streaming_mock_server: StreamingMockServer,
     setup_e2e_env: None,
     e2e_workdir: Path,
@@ -108,7 +128,10 @@ def test_an_extension_controls_an_open_session(
     folder = Path(os.environ["VIBE_HOME"]) / "extensions"
     folder.mkdir()
     (folder / "demo.py").write_text(_EXTENSION)
-    with (folder.parent / "config.toml").open("a") as config:
+    config_file = folder.parent / "config.toml"
+    setting = f"experimental_local_runtime_session_api = {session_api}\n"
+    config_file.write_text(setting + config_file.read_text())
+    with config_file.open("a") as config:
         config.write(f"\n[extensions]\nmax_messages = {_MAX_MESSAGES}\n")
     # One the user trusted, one with something to ask about, and one without.
     for name in ("ours", "yours", "no"):
@@ -141,6 +164,15 @@ def test_an_extension_controls_an_open_session(
                 # A terminal nobody reads fills up, and then Vibe stands still.
                 drain_child_output(child, timeout=0.05)
 
+        def steer(text: str) -> None:
+            send(text)
+            deadline = time.monotonic() + 60
+            while f'["joins", "{text}"]' not in lines():
+                assert time.monotonic() < deadline, f"{text!r} did not join"
+                # Without effect until the message is in the queue.
+                child.send(_STEER)
+                drain_child_output(child, timeout=0.5)
+
         wait_for_session_ready(child, captured, timeout=60)
         send("hello there")
         logged('["completed", "Reply to: hello there"]')
@@ -157,6 +189,18 @@ def test_an_extension_controls_an_open_session(
         # A turn runs: the message joins it, and the turn goes on to answer it.
         send("please tell")
         logged("Reply to: news for the running turn")
+
+        # So does one of the user's, which the extension sees and changes. One it
+        # blocks stays in the queue, for a turn of its own.
+        send("please hold")
+        logged("holding")
+        steer("in colour")
+        steer("never mind")
+        (e2e_workdir / "go").touch()
+        logged("Reply to: in color")
+        logged("Reply to: never mind")
+        asked = [_content(r.get("messages", [{}])[-1]) for r in requests]
+        assert asked.index("in color") < asked.index("never mind")
 
         # The extension stops a turn and may go on by itself, once it has ended.
         send("please wait")

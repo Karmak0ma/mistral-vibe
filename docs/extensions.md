@@ -90,7 +90,7 @@ Register a handler with `@vibe.on("<event>")`. It gets the event and the session
 | Event | When | Can answer |
 | --- | --- | --- |
 | `session_start` | The terminal opened the session. Without a terminal, before its first turn. Also right after a `/reload` | |
-| `input` | The user sent a message that starts a turn. One that joins a running turn is not reported | `ReplaceText`, `Block` |
+| `input` | The user sent a message. `joins_turn` tells whether it goes to the turn that runs or starts one | `ReplaceText`, `Block` |
 | `context` | Before each model call, compaction included | `EditMessages` |
 | `tool_call` | Before a tool runs | `ReplaceArguments`, `Block` |
 | `tool_result` | Before the model reads a result | `ReplaceText` |
@@ -103,6 +103,11 @@ extensions in the order of their names, after the user's hooks. An extension can
 have one `context` handler. `input`, `tool_call`, `tool_result` and `turn_end` see
 tools by their qualified name, such as `file_system.bash`.
 
+A message that joins a running turn is shown to `input` without the files and skills it
+brings, and the conversation then shows the text of a `ReplaceText`. After a `Block` it
+does not join: one from the queue stays there until it starts a turn, when `input` sees it
+again. So does one whose turn ended meanwhile. Messages of extensions are not reported.
+
 `turn_end` runs before the turn is over, and not at all for one that was interrupted or
 failed. `turn_settled` comes after every turn of a main session, not of a subagent.
 
@@ -110,9 +115,9 @@ While a shell command runs, the terminal shows its output as it comes. `tool_res
 changes what the model reads, not what the user saw. Its text takes the place of all
 the text and data of the result, also for a program the model wrote; images stay.
 
-With `experimental_target_runtime` (off by default), no hook event and no `context` is
-reported: a `tool_call` check guards nothing there. Vibe tells the user which extensions
-that concerns.
+With `experimental_target_runtime` (off by default), `context` handlers do not run, and
+`session.entries` stays empty, for nothing tells it which messages the model gets. Vibe
+tells the user which extensions have a `context` handler. All other events work.
 
 ## What runs at the same time
 
@@ -163,6 +168,13 @@ on. When no turn runs it starts one. With `wake=False`, and always in `vibe -p`,
 into the history instead, for the next turn. Messages sent close together arrive
 together. After `interrupt()`, a message waits for the turn to end and then starts a new
 one.
+
+`send` answers with a `concurrent.futures.Future`, which most extensions can ignore. It is
+done once a turn or the history has the message, and fails when the message was lost, as
+when the session closed first. An extension that must not lose a result keeps it until
+then. Never call its `result()` on Vibe's event loop, which has to deliver the message:
+use `add_done_callback`, which runs there, or `await asyncio.wrap_future(...)`. Do not
+wait for it in a handler either, for the turn may wait for the handler.
 
 Vibe stops an extension that would go on without the user. A message does not start a
 turn, but waits in the history, when

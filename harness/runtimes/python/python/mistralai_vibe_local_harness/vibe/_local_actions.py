@@ -371,6 +371,9 @@ type PreToolCallHookHandler = Callable[
 type PreAgentTurnHookHandler = Callable[
     [RustPreAgentTurnHookInput, HookContext], Awaitable[RustPreAgentTurnHookResult]
 ]
+# The text of a user message that joins the Turn that runs, or the text to send in
+# its place. Raises ``SteeredInputRefusedError`` to keep it out.
+type SteeredInputHandler = Callable[[str, str], Awaitable[str]]
 # post_tool_call handlers chain: each sees the prior handler's (possibly rewritten) result.
 type PostToolCallHookHandler = Callable[
     [RustPostToolCallHookInput, HookContext], Awaitable[RustPostToolCallHookResult]
@@ -561,6 +564,9 @@ class HookHandlers:
     )
     pre_llm_call: Mapping[str, PreLlmCallHookHandler] = field(default_factory=dict)
     post_llm_call: Mapping[str, PostLlmCallHookHandler] = field(default_factory=dict)
+    # Core has no hook point for a steer, so this one is no binding: the Session
+    # calls it, with its ID and the typed text, before it steers a queued message.
+    steered_input: SteeredInputHandler | None = None
 
 
 def merge_hook_handlers(builtins: HookHandlers, foreign: HookHandlers) -> HookHandlers:
@@ -576,6 +582,7 @@ def merge_hook_handlers(builtins: HookHandlers, foreign: HookHandlers) -> HookHa
         post_agent_turn={**foreign.post_agent_turn, **builtins.post_agent_turn},
         pre_llm_call={**foreign.pre_llm_call, **builtins.pre_llm_call},
         post_llm_call={**foreign.post_llm_call, **builtins.post_llm_call},
+        steered_input=builtins.steered_input or foreign.steered_input,
     )
 
 

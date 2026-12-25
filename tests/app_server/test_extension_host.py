@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from concurrent.futures import Future
 from pathlib import Path
 import threading
 from types import SimpleNamespace
 from typing import Any
 
+from mistralai.vibe.harness.runtime import capabilities as caps
 import pytest
 
 from mistralai_vibe_local_harness.protocol import (
@@ -36,12 +38,13 @@ from mistralai_vibe_local_harness.vibe._context_projection import (
     apply_context_edits,
     read_context_answer,
 )
+from mistralai_vibe_local_harness.vibe._mcp_apps import MCPAppToolDenied
 from vibe.app_server._extension_host import (
     EXTENSION_GROUP,
     ExtensionHost,
     ExtensionSessionFacts,
-    load_extensions,
 )
+from vibe.app_server._extension_loading import load_extensions
 from vibe.app_server._extension_messages import ExtensionMessages
 from vibe.app_server._extension_ui import ExtensionDisplay
 from vibe.app_server._open_sessions import OpenSessions
@@ -56,6 +59,7 @@ from vibe.app_server.protocol import (
     ExtensionUiState,
 )
 from vibe.extensions import (
+    Block,
     Card,
     Click,
     Command,
@@ -109,7 +113,7 @@ class _Control:
     def folder_trust(self, folder: Path) -> FolderTrust:
         raise AssertionError("not expected here")
 
-    def send(self, text: str, *, wake: bool) -> None:
+    def send(self, text: str, *, wake: bool) -> Future[None]:
         raise AssertionError("not expected here")
 
     def interrupt(self) -> None:
@@ -224,7 +228,7 @@ async def test_a_failing_guard_refuses_the_tool_call(tmp_path: Path) -> None:
     sessions = _Sessions(tmp_path)
     host = ExtensionHost([api])
     host.serve(sessions.facts)
-    handler = host.hook_handlers().pre_tool_call["extensions:tool_call"]
+    handler = host.hooks.handlers().pre_tool_call["extensions:tool_call"]
 
     class Hook:
         session_id = "one"
@@ -934,7 +938,7 @@ async def test_a_replaced_result_leaves_nothing_of_the_old_one(
         session_id = "one"
 
     host, _ = _served(tmp_path, api)
-    [handler] = host.hook_handlers().post_tool_call.values()
+    [handler] = host.hooks.handlers().post_tool_call.values()
     call = RustRuntimeBuiltinToolCall(name="file_system.bash", arguments={})
     hook_input = RustPostToolCallHookInput(
         tool_call=RustHookToolCall(action_id="a", call_id="c", call=call),
@@ -1005,7 +1009,7 @@ async def test_a_handler_after_a_reload_is_the_new_one(tmp_path: Path) -> None:
     sessions = _Sessions(tmp_path)
     host.serve(sessions.facts)
     await host.start_session("one")
-    under_way = host._handlers("one", "turn_end")
+    under_way = host.handlers("one", "turn_end")
     first, _ = next(under_way)
     (folder / "b.py").write_text(text.format("b second", log))
     await host.reload()
@@ -1079,15 +1083,59 @@ async def test_only_a_command_of_vibe_can_ask_to_sign_in(tmp_path: Path) -> None
     assert await host.run_command("one", "sly", "") == CommandResult("ok")
 
 
+@pytest.mark.asyncio
+async def test_a_guard_holds_for_subagents_and_apps_on_the_target_runtime(
+    tmp_path: Path,
+) -> None:
+    """Also for a subagent that its session does not list yet, and for a session that
+    is not open any more.
+    """
+    guard = ExtensionAPI("guard", tmp_path)
+    asked: list[tuple[str, bool]] = []
+
+    @guard.on("tool_call")
+    def check(event: ToolCallEvent, session: SessionContext) -> Block | None:
+        asked.append((event.name, session.is_subagent))
+        return Block("No.") if "secret" in event.arguments.values() else None
+
+    sessions = _Sessions(tmp_path)
+    host = ExtensionHost([guard])
+
+    def facts(session_id: str) -> ExtensionSessionFacts | None:
+        return sessions.facts(session_id) if session_id == "one" else None
+
+    holder = SimpleNamespace(facts=facts)
+    host._lookups = [lambda: holder.facts]  # pyright: ignore[reportAttributeAccessIssue]
+
+    def invocation(path: str) -> caps.PreToolCallHookInvocation:
+        call = SimpleNamespace(
+            group_name="file_system", tool_name="read", arguments={"path": path}
+        )
+        return caps.PreToolCallHookInvocation.model_construct(
+            tool_call=SimpleNamespace(call=call, call_id="c")
+        )
+
+    passed = await host.hooks.on_target(invocation("notes"), "child", "one")
+    refused = await host.hooks.on_target(invocation("secret"), "child", "one")
+    closed = await host.hooks.on_target(invocation("notes"), "gone", "gone")
+
+    assert isinstance(passed, caps.PreToolCallHookContinue)
+    assert isinstance(refused, caps.PreToolCallHookSkip)
+    assert isinstance(closed, caps.PreToolCallHookSkip)
+    assert asked == [("file_system.read", True)] * 2
+    assert await host.hooks.gate_app_call("one", "app.show", {"a": 1}) == {"a": 1}
+    with pytest.raises(MCPAppToolDenied, match="No"):
+        await host.hooks.gate_app_call("one", "app.show", {"a": "secret"})
+
+
 def test_the_target_runtime_tells_what_it_leaves_out(tmp_path: Path) -> None:
-    guard, plain = ExtensionAPI("guard", tmp_path), ExtensionAPI("plain", tmp_path)
+    prunes, guard = ExtensionAPI("prunes", tmp_path), ExtensionAPI("guard", tmp_path)
+    prunes.on("context")(lambda event, session: None)
     guard.on("tool_call")(lambda event, session: None)
-    guard.on("session_end")(lambda event, session: None)
 
-    [issue] = ExtensionHost([guard, plain]).target_runtime_issues()
+    [issue] = ExtensionHost([prunes, guard]).target_runtime_issues()
 
-    assert "guard" in issue.message and "tool_call" in issue.message
-    assert "session_end" not in issue.message
+    assert "prunes" in issue.message and "context" in issue.message
 
 
 @pytest.mark.asyncio
@@ -1118,12 +1166,34 @@ async def test_wakes_count_for_the_messages_of_a_running_turn(
     messages = ExtensionMessages(adapter)
     messages._loop = asyncio.get_running_loop()
 
-    messages.send("more", wake=True)
+    answer = messages.send("more", wake=True)
     await asyncio.sleep(0.1)
+    assert answer.done() is taken
     for task in list(adapter._subscription_tasks):
         task.cancel()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
 
     assert bool(joined) is taken
+    # Closed before a turn took it: the extension learns that it is lost.
+    assert (answer.exception(0) is None) is taken
+
+
+@pytest.mark.asyncio
+async def test_a_message_sent_as_the_session_closes_is_told_lost() -> None:
+    adapter: Any = SimpleNamespace(
+        session_id="one", _closed=False, _subscription_tasks=set()
+    )
+    messages = ExtensionMessages(adapter)
+    messages._loop = asyncio.get_running_loop()
+
+    answer = messages.send("late", wake=True)
+    adapter._closed = True
+
+    with pytest.raises(RuntimeError, match="closed"):
+        await asyncio.wait_for(asyncio.wrap_future(answer), 1)
+    with pytest.raises(RuntimeError, match="closed"):
+        messages.send("later", wake=True)
 
 
 @pytest.mark.asyncio

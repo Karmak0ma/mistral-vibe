@@ -52,6 +52,7 @@ class _Runtime:
     contexts: list[str] = field(default_factory=list)
     taken_entries: set[str] = field(default_factory=set)
     refuse_next_start: bool = False
+    fail_steer: Exception | None = None
     fail_next_start: Exception | None = None
     started_event: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -95,6 +96,8 @@ class _Runtime:
         self, item: QueuedItem, *, expected_turn_id: str, key: str
     ) -> None:
         self.steered.append((_text(item), expected_turn_id, key))
+        if self.fail_steer is not None:
+            raise self.fail_steer
 
     async def was_taken(self, entry_id: str, queue_item_id: str) -> bool:
         return entry_id in self.taken_entries
@@ -1503,6 +1506,28 @@ async def test_the_head_prompt_joins_a_turn_that_only_waits() -> None:
 
     # Assert
     assert runtime.steered == [("B", "turn-a", f"queue-steer:{b}")]
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_an_extension_refused_is_not_offered_to_the_turn_again() -> None:
+    """*Prepare*: B queued behind a Turn that only waits; an extension blocks it.
+    *Do*: Report more tool calls, then the Turn's end.
+    *Assert*: B is offered once, and then gets a Turn of its own.
+    """
+    refusal = SessionBackendError(ProtocolErrorCode.INVALID_PARAMS, "Not now.")
+    runtime, host = _Runtime(active="turn-a", fail_steer=refusal), _Host()
+    queue = _queue(runtime, host)
+    await _enqueue(queue, "B")
+
+    for call in ("call-1", "call-2"):
+        queue.entry_reported(_tool(call, "self.wait", running=True))
+        await _settle(queue)
+
+    assert len(runtime.steered) == 1
+    runtime.active = None
+    queue.turn_ended(EndedTurn("turn-a", None))
+    await asyncio.wait_for(runtime.started_event.wait(), timeout=2)
+    assert [text for text, _ in runtime.started] == ["B"]
 
 
 @pytest.mark.asyncio

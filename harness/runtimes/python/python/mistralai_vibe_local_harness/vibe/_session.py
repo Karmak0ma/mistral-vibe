@@ -139,6 +139,7 @@ from mistralai_vibe_local_harness.vibe._errors import (
     HarnessTurnQueueIdempotencyConflictError,
     HarnessTurnQueueItemNotFoundError,
     HarnessTurnQueuePendingError,
+    SteeredInputRefusedError,
 )
 from mistralai_vibe_local_harness.vibe._fact_recorder import (
     NO_FACTS,
@@ -484,6 +485,8 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         self._idle_turn_start_tasks: set[asyncio.Task[None]] = set()
         self._waiting_turn_steer_task: asyncio.Task[None] | None = None
         self._on_waiting_turn_steered: Callable[[], None] | None = None
+        # Queued items a hook kept out of a running Turn: they wait for their own.
+        self._refused_steers: set[str] = set()
         self._model_wait_wake_source: Callable[[], bool] | None = None
         self._turn_queue_edit_save_receipts: dict[str, _QueuedTurnEditSaveReceipt] = {}
         self._settle_configuration: Callable[[], Awaitable[None]] | None = None
@@ -2905,6 +2908,7 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
         # runs its pre_agent hooks again once they are done.
         if (runtime := self._runtime) is not None:
             await runtime.wait_for_pre_agent_hooks(params.expected_turn_id)
+        checked = await self._check_queued_steer(params)
         async with self._lifecycle_lock:
             receipt = self._turn_queue.steer_receipt(params.queue_item_id)
             if receipt is not None:
@@ -2924,7 +2928,14 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
             if runtime is None:
                 self._raise_not_implemented("steer_queued_turn")
             record = self._turn_queue.require_steerable_record(params.queue_item_id)
-            content = self._with_input_id(_queued_steer_content(record), command_id)
+            content = _queued_steer_content(record)
+            if checked is not None:
+                original, passed = checked
+                if content != original:
+                    # The user edited it while the hook looked at it.
+                    raise HarnessTurnQueueEditConflictError(params.queue_item_id)
+                content = passed
+            content = self._with_input_id(content, command_id)
             command = RustUserMessageEvent(
                 turn_id=params.expected_turn_id, content=content, mode="steer"
             )
@@ -2965,6 +2976,46 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
             if cancellation is not None:
                 raise cancellation
             return response
+
+    async def _check_queued_steer(
+        self, params: TurnQueueSteerParams
+    ) -> tuple[list[RustContentBlock], list[RustContentBlock]] | None:
+        """The item's content, and what the ``steered_input`` hook makes of it.
+
+        None without a hook, and for a steer that is refused or answered anyway. Runs
+        outside the lifecycle lock, for the hook can take its time.
+        """
+        if self._action_adapter is None:
+            return None
+        handler = self._action_adapter.hook_configuration[0].steered_input
+        if (
+            handler is None
+            or self.active_turn_id != params.expected_turn_id
+            or self._turn_queue.steer_receipt(params.queue_item_id) is not None
+        ):
+            return None
+        record = self._turn_queue.require_steerable_record(params.queue_item_id)
+        content = _queued_steer_content(record)
+        # What the user typed. Later blocks are the files and skills it brings.
+        typed = next(
+            (
+                (index, block)
+                for index, block in enumerate(content)
+                if isinstance(block, RustTextContentBlock)
+            ),
+            None,
+        )
+        if typed is None:
+            return None
+        index, block = typed
+        try:
+            text = await handler(self._session_id, block.text)
+        except SteeredInputRefusedError:
+            self._refused_steers.add(params.queue_item_id)
+            raise
+        passed = list(content)
+        passed[index] = block.model_copy(update={"text": text})
+        return content, passed
 
     async def remove_queued_turn(self, params: TurnQueueRemoveParams) -> object:
         self._require_session(params.session_id)
@@ -4311,6 +4362,8 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
             return None
         if any(entry.role == "context" for entry in record.prepared_entries):
             return None
+        if record.queued_turn.id in self._refused_steers:
+            return None
         return turn_id, record.queued_turn.id
 
     def _schedule_waiting_turn_steer(self) -> None:
@@ -4344,9 +4397,10 @@ class UnifiedHarnessSessionBackend:  # noqa: PLR0904 - implements app-server ses
             HarnessTurnConflictError,
             HarnessTurnQueueEditConflictError,
             HarnessTurnQueueItemNotFoundError,
+            SteeredInputRefusedError,
         ):
-            # The Turn ended, compaction began, or the user took the item back
-            # meanwhile: the queue keeps its ordinary behavior.
+            # The Turn ended, compaction began, the user took the item back meanwhile
+            # or a hook refused it: the queue keeps its ordinary behavior.
             return
         if (steered := self._on_waiting_turn_steered) is not None:
             steered()

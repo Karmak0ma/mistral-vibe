@@ -1147,12 +1147,19 @@ class TargetRuntimeSession:  # noqa: PLR0904 - implements RuntimeSessionPort
         env = None if self._hook_env is None else self._hook_env()
         if env is None:
             raise MCPAppToolDenied("Hook environment unavailable for target Session")
-        return await gate_target_mcp_app_tool_call(
+        name = f"{tool.group_name}.{tool.programmatic_name}"
+        passed = await gate_target_mcp_app_tool_call(
             hooks,
             env=env,
-            qualified_name=f"{tool.group_name}.{tool.programmatic_name}",
+            qualified_name=name,
             arguments=dict(arguments),
             client_hooks=None if context is None else context.client_hooks,
+        )
+        if context is None:
+            return passed
+        # After the user's hooks, as for a call of the model.
+        return await context.extensions.hooks.gate_app_call(
+            env.session_id, name, passed
         )
 
     async def call_mcp_server_tool(

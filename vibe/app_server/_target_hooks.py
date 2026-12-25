@@ -32,6 +32,7 @@ from vibe.app_server._client_hooks import (
     run_client_pre_tool_hook,
     tool_call_params_from_payload,
 )
+from vibe.app_server._extension_hooks import is_extension_hook
 from vibe.app_server._hook_matcher import match_predicate, selects_agent, selects_tool
 from vibe.app_server._hook_runner import (
     HOOK_CONTEXT_META_KEY,
@@ -95,7 +96,9 @@ def target_hook_definitions(
     return [
         HookDefinition(type=cast(Any, b.point), name=b.id)
         for b in sorted(hooks.bindings, key=lambda b: b.order)
-        if b.id == SESSION_START_CONTEXT_BINDING_ID or (b.point, b.id) in spec_keys
+        if b.id == SESSION_START_CONTEXT_BINDING_ID
+        or is_extension_hook(b.id)
+        or (b.point, b.id) in spec_keys
     ]
 
 
@@ -119,7 +122,15 @@ def _typed_text_index(user_content: list[core_protocol.ContentBlock]) -> int | N
     return typed_text_index(user_content, core_protocol.TextContentBlock)
 
 
-def _with_prompt(
+def typed_target_text(user_content: list[core_protocol.ContentBlock]) -> str | None:
+    """What the user typed of a message, if it has any text."""
+    index = _typed_text_index(user_content)
+    if index is None:
+        return None
+    return cast(core_protocol.TextContentBlock, user_content[index]).text
+
+
+def with_target_prompt(
     user_content: list[core_protocol.ContentBlock], prompt: str
 ) -> list[core_protocol.ContentBlock]:
     return with_prompt(
@@ -184,7 +195,7 @@ class TargetHookEnv:
         )
 
 
-def _qname(call: Any) -> str:
+def qualified_target_tool_name(call: Any) -> str:
     group = getattr(call, "group_name", None)
     return f"{group}.{call.tool_name}" if isinstance(group, str) else str(call.name)
 
@@ -198,7 +209,7 @@ def _wrap_pre_tool(
     predicate = match_predicate(spec.match)
 
     async def run(inv: caps.PreToolCallHookInvocation) -> Any:
-        qname = _qname(inv.tool_call.call)
+        qname = qualified_target_tool_name(inv.tool_call.call)
         raw = inv.tool_call.call.arguments
         args = dict(raw) if isinstance(raw, dict) else {}
         if not selects_tool(predicate, qname):
@@ -239,7 +250,7 @@ def _wrap_post_tool(
     predicate = match_predicate(spec.match)
 
     async def run(inv: caps.PostToolCallHookInvocation) -> Any:
-        qname = _qname(inv.tool_call.call)
+        qname = qualified_target_tool_name(inv.tool_call.call)
         if not selects_tool(predicate, qname):
             return caps.PostToolCallHookContinue(tool_result=inv.tool_result)
         raw = inv.tool_call.call.arguments
@@ -360,7 +371,7 @@ def _wrap_pre_agent(
         if d.kind == "skip":
             return caps.PreAgentTurnHookSkip(reason=[_text_block(d.reason)])
         if d.rewritten_prompt is not None:
-            content = _with_prompt(content, d.rewritten_prompt)
+            content = with_target_prompt(content, d.rewritten_prompt)
         if d.additional_context:
             content = [*content, _hook_context_block(d.additional_context)]
         return caps.PreAgentTurnHookContinue(user_content=content)

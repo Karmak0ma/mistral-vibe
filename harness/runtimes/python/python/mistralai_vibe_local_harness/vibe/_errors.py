@@ -250,6 +250,10 @@ class HarnessTurnQueueEditConflictError(HarnessSessionError):
         )
 
 
+class SteeredInputRefusedError(ValueError):
+    """``HookHandlers.steered_input`` refused a message that would join a Turn."""
+
+
 class HarnessTurnQueuePendingError(HarnessSessionError):
     def __init__(self) -> None:
         super().__init__(

@@ -376,7 +376,7 @@ async def test_a_pre_tool_rewrite_in_author_names_reaches_the_tool_in_runtime_na
 
 def test_with_prompt_preserves_display_content_when_prepending() -> None:
     from vibe.app_server._target_display_content import display_from_blocks
-    from vibe.app_server._target_hooks import _with_prompt
+    from vibe.app_server._target_hooks import with_target_prompt
     from vibe.app_server._vibe_annotations import USER_DISPLAY_CONTENT
 
     display: dict[str, Any] = {"parts": [{"type": "attachment", "name": "a.png"}]}
@@ -384,7 +384,7 @@ def test_with_prompt_preserves_display_content_when_prepending() -> None:
         data="AAAA", mime_type="image/png"
     ).model_copy(update={"meta": {USER_DISPLAY_CONTENT: display}})
 
-    updated = _with_prompt([image], "describe this image")
+    updated = with_target_prompt([image], "describe this image")
 
     assert len(updated) == 2
     assert isinstance(updated[0], core_protocol.TextContentBlock)

@@ -101,6 +101,8 @@ class PromptQueue(SessionFollowerConsumer):  # noqa: PLR0904 - one method per qu
         # from promoting the next item ahead of the pause.
         self._awaiting_turn_end: str | None = None
         self._wait_steer_task: asyncio.Task[None] | None = None
+        # Items an extension kept out of a running Turn: they wait for their own.
+        self._refused_steers: set[str] = set()
         self._side_tasks: set[asyncio.Task[None]] = set()
         self._closed = False
         # Turn ends already acted on, with their status: each is acted on once.
@@ -798,14 +800,18 @@ class PromptQueue(SessionFollowerConsumer):  # noqa: PLR0904 - one method per qu
         head = self._state.peek_next()
         if turn_id is None or head is None or not self._only_waits():
             return
+        if head.id in self._refused_steers:
+            return
         if head.user_entry is None or any(
             entry.role == "context" for entry in head.entries
         ):
             return
         try:
             await self.steer(head.id, turn_id)
-        except SessionBackendError:
-            # The Turn ended, or the item was edited or removed meanwhile.
+        except SessionBackendError as error:
+            if error.code is ProtocolErrorCode.INVALID_PARAMS:
+                self._refused_steers.add(head.id)
+            # Else the Turn ended, or the item was edited or removed meanwhile.
             return
 
     # -- helpers ---------------------------------------------------------------

@@ -286,9 +286,9 @@ from vibe.app_server._experiments_service import (
     ExperimentsService,
     HeldEval,
 )
+from vibe.app_server._extension_hooks import EXTENSION_INPUT_BINDING_ID
 from vibe.app_server._extension_host import (
     EXTENSION_GROUP,
-    EXTENSION_INPUT_BINDING_ID,
     STATE_DIRNAME,
     ExtensionHost,
     ExtensionSessionFacts,
@@ -10944,6 +10944,7 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
             permission_groups=context.client_tools.permission_groups,
         )
         context = replace(context, app_server_tools=self._app_server_tools(context))
+        context.extensions.serve(self._extension_facts)
         if effective_runtime == "target":
             return context, derivation
         connector_catalog = context.connector_catalog or ResolvedConnectorCatalog(
@@ -10979,7 +10980,6 @@ class UnifiedHarnessBackendHostAdapter:  # noqa: PLR0904 - implements app-server
         )
         mcp_authorization_adapter.update_plugin_server_names(context.mcp_catalog)
         context = replace(context, mcp_authorization_adapter=mcp_authorization_adapter)
-        context.extensions.serve(self._extension_facts)
         self._host.configure_context_projections(context.extensions.projections)
         if not derivation.adapter_config.session_api:
             self._register_host_tools(context)
@@ -25402,6 +25402,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
         return result.response.turn.id
 
     async def steer_queued_params(self, params: TurnSteerParams) -> None:
+        params = await self._shown_to_extensions(params)
         self._set_client_message_id(params.client_user_message_id)
         self._user_request = _text_from_blocks(params.message) or None
         self._track_turn_attachments(params.message)
@@ -26214,6 +26215,25 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
             self._approval_timeouts.on_user_activity()
         return SessionBackendResult(response=steer_response)
 
+    async def _shown_to_extensions(self, params: TurnSteerParams) -> TurnSteerParams:
+        """``params`` as the ``input`` handlers of extensions pass them on.
+
+        The harness's own queue asks them by itself, see ``steered_input`` there.
+        """
+        extensions = self._context.extensions
+        if not extensions.edits_input:
+            return params
+        message = list(params.message)
+        for index, block in enumerate(message):
+            # The first text is what the user typed, before the files and skills.
+            if isinstance(block, TextContentBlock):
+                text = await harness_call(
+                    extensions.hooks.steered_input(self.session_id, block.text)
+                )
+                message[index] = block.model_copy(update={"text": text})
+                return params.model_copy(update={"message": message})
+        return params
+
     async def steer_turn(
         self, params: TurnSteerParams
     ) -> SessionBackendResult[TurnSteerResponse]:
@@ -26254,6 +26274,7 @@ class UnifiedHarnessBackendAdapter(  # noqa: PLR0904 - implements app-server ses
                     params, report = await self._prepared_turn_params(
                         params, inject_skill=params.inject_invoked_skill
                     )
+                    params = await self._shown_to_extensions(params)
                     self._require_active_runtime_generation(
                         params.expected_runtime_generation
                     )

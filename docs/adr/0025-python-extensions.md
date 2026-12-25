@@ -16,8 +16,8 @@ and the app server or the Runtime. Its contract is
 - **Existing seams.** Events are the Runtime's hook points, tools are provided
   tools. The one new Runtime seam is the *context projection*: a callable that
   answers a request's messages with edits. It takes and returns plain data, and
-  the Runtime does not know who supplies it. The target runtime has neither the hooks
-  nor the projection; Vibe reports the extensions that need them as config issues.
+  the Runtime does not know who supplies it. The target runtime has the hooks and
+  not the projection; Vibe reports the extensions that need it as config issues.
 - **History stays whole.** An extension edits requests, never the stored history.
   Rewind, fork, export and compaction keep working on all messages.
 - **State is pinned, not synchronized.** Entries are kept beside the session, as

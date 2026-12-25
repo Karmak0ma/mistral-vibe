@@ -28,6 +28,7 @@ Tools and commands do, beside each other and beside the handlers: what they shar
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
 import threading
@@ -97,6 +98,8 @@ class InputEvent:
     """The user sent a message, and no model call was made for it yet."""
 
     text: str
+    # Whether it goes to the turn that runs, and does not start one.
+    joins_turn: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,7 +273,7 @@ class SessionControl(Protocol):
     @property
     def plan_limits(self) -> Sequence[PlanLimit]: ...
     def folder_trust(self, folder: Path) -> FolderTrust: ...
-    def send(self, text: str, *, wake: bool) -> None: ...
+    def send(self, text: str, *, wake: bool) -> Future[None]: ...
     def interrupt(self) -> None: ...
 
 
@@ -349,18 +352,23 @@ class SessionContext:
         """
         return self.control.folder_trust(folder)
 
-    def send(self, text: str, *, wake: bool = True) -> None:
+    def send(self, text: str, *, wake: bool = True) -> Future[None]:
         """Give the model a message that the user did not type.
 
         It joins the turn that runs. When none runs it starts one, or with
         ``wake=False`` waits for the user's next message. Returns at once. Can be
         called from any thread, also after the handler or tool ended, until the
         session closes. ``docs/extensions.md`` has the limits.
+
+        The answer is done once a turn or the history has the message, which can take
+        until a turn or a compaction ends. It fails when the message was lost, as when
+        the session closed first. Never wait for it on Vibe's event loop: use
+        ``add_done_callback``, which runs there, or ``asyncio.wrap_future``.
         """
         self._require_main_session()
         if not text.strip():
             raise ValueError("a message needs text")
-        self.control.send(text, wake=wake)
+        return self.control.send(text, wake=wake)
 
     def interrupt(self) -> None:
         """Stop the turn that runs, if any, as Esc does. Returns at once."""

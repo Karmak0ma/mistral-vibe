@@ -84,6 +84,7 @@ from mistralai_vibe_local_harness.vibe._errors import (
     HarnessTurnQueueIdempotencyConflictError,
     HarnessTurnQueuePendingError,
     HarnessUnfinishedMigrationError,
+    SteeredInputRefusedError,
 )
 from mistralai_vibe_local_harness.vibe._file_tools import FILE_SYSTEM
 from mistralai_vibe_local_harness.vibe._foreign_hooks import (
@@ -413,6 +414,7 @@ __all__ = [
     "SessionWorkspace",
     "SharedCompletionBudget",
     "StaticProviderCredentials",
+    "SteeredInputRefusedError",
     "SummaryCheck",
     "SummaryCheckpointDetails",
     "SummaryScope",

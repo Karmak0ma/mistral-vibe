@@ -1752,7 +1752,7 @@ class HarnessProcess:
                     },
                 )
                 cast(Any, candidate).configure_hook_handlers(
-                    merge_hook_handlers(builtin_hooks, self.extensions.hook_handlers())
+                    merge_hook_handlers(builtin_hooks, self.extensions.hooks.handlers())
                 )
             except Exception as exc:
                 raise runtime_startup_error(
@@ -4694,7 +4694,7 @@ def _with_session_start_context(hooks: Any, session_hooks: SessionHooks) -> Any:
 def _with_extension_hooks(hooks: Any, extensions: ExtensionHost) -> Any:
     """Bind the extensions after the user's hooks: they see what those made of it."""
     order = max((binding.order for binding in hooks.bindings), default=-1) + 1
-    return replace(hooks, bindings=(*hooks.bindings, *extensions.hook_bindings(order)))
+    return replace(hooks, bindings=(*hooks.bindings, *extensions.hooks.bindings(order)))
 
 
 def _session_hooks(

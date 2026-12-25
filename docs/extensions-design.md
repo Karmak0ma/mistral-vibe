@@ -118,6 +118,8 @@ the reply is accepted, which does **not** run for an interrupted turn.
 
 - A turn can end between the check and the steer. The steer is then refused, and the
   message takes the idle path. A message is delivered once.
+- `send` answers with a future, because a message can wait for a compaction to end while
+  the session closes. An extension that saves results needs to know which arrived.
 - **Limits like those of Vibe's wake turns**: at most 100 since the user last wrote
   (`[extensions] max_messages`; Vibe's own 20 would end a long job with background
   subagents), and
@@ -299,6 +301,16 @@ then. So Vibe without extensions sends what it always sent, and the recorded ses
 | `plan_limits` | What the terminal read last | It reads after turns already. A second reader would double the requests |
 | `session_start` | When the terminal opens the session | A panel or a status of use before the first message. The request for the UI state is the sign: only a terminal sends it |
 | Between extensions | One dictionary for each session, `session.shared` | A sidebar shows what other extensions know. They need not know each other |
+
+## Later additions
+
+| Question | Decision | Why |
+| --- | --- | --- |
+| A message that joins a running turn | `input` sees it too, with `joins_turn` | A handler that redacts or refuses a message must not be got around by typing while a turn runs |
+| When that one is blocked | It stays in the queue and is not offered to a turn again; it starts one of its own, where `input` sees it as any other | The user's text is not lost, and a handler is not asked at every tool call |
+| The text shown | That of the `ReplaceText`, unlike for a message that starts a turn | Core has no hook point for a steer, so the history gets what is sent |
+| The target runtime | Has the hooks of the local one: `_extension_hooks.py` has each event once and translates for both. No `context` and no entries, which need a projection of the request that its package does not have | A `tool_call` check that silently guards nothing is worse than none |
+| Managed configuration | `[extensions]` needs no change in Settings Manager or in the allowlist of Le Chat Web: only the user's `config.toml` is read, on purpose. `transcript_preview_lines` needs none either: it is how one user likes the terminal, not something to manage | AGENTS.md asks for this statement with new settings |
 
 ## Cards: the look of a tool call
 

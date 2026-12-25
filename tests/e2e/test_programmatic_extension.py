@@ -108,18 +108,23 @@ def _texts(payload: ChatCompletionsRequestPayload, role: str) -> list[str]:
     ]
 
 
+@pytest.mark.timeout(180)
+@pytest.mark.parametrize("target", [False, True])
 @pytest.mark.parametrize("streaming_mock_server", [_model], indirect=True)
 def test_an_extension_takes_part_in_a_run_and_keeps_its_state(
-    streaming_mock_server: StreamingMockServer, e2e_workdir: Path
+    streaming_mock_server: StreamingMockServer, e2e_workdir: Path, target: bool
 ) -> None:
     """*Prepare*: An extension with a handler for every event and a tool, and a
     broken one beside it.
     *Do*: Run `vibe -p`, then continue the session in a new process.
     *Assert*: Each answer took effect, and the entry the tool saved is there
-    in the new process.
+    in the new process. The target runtime has all but the context edits.
     """
     vibe_home = Path(os.environ["VIBE_HOME"])
     write_e2e_config(vibe_home, streaming_mock_server.api_base)
+    if target:
+        config = vibe_home / "config.toml"
+        config.write_text("experimental_target_runtime = true\n" + config.read_text())
     folder = vibe_home / "extensions"
     folder.mkdir()
     (folder / "demo.py").write_text(_EXTENSION)
@@ -141,9 +146,10 @@ def test_an_extension_takes_part_in_a_run_and_keeps_its_state(
     assert "That file is off limits." in blocked
     assert "Give me a word." in refused
     assert "4" in counted
-    assert "<counted>" not in _texts(requests[3], "system")[0]
-    assert _texts(requests[4], "system")[0].endswith("<counted>")
-    assert _texts(requests[5], "system")[0].endswith("<counted>")
+    if not target:
+        assert "<counted>" not in _texts(requests[3], "system")[0]
+        assert _texts(requests[4], "system")[0].endswith("<counted>")
+        assert _texts(requests[5], "system")[0].endswith("<counted>")
     assert (e2e_workdir / "events.txt").read_text().splitlines() == [
         "start with 0 entries",
         "turn ended: All done.",

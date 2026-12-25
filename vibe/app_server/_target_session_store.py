@@ -200,6 +200,7 @@ from vibe.app_server._client_hooks import (
     parse_client_hook_error_policy,
 )
 from vibe.app_server._execution import log_failure, raise_if_cancelled, run_to_the_end
+from vibe.app_server._extension_hooks import is_extension_hook
 from vibe.app_server._harness_errors import raise_session_backend_error
 from vibe.app_server._host_effect_rows import kept_by_fork
 from vibe.app_server._lease_wait import (
@@ -3483,6 +3484,10 @@ class TargetSessionStore:
                 if live is not None:
                     live_context, adapter = live
                     outcomes = live_context.client_hook_outcomes
+                    if is_extension_hook(hook_name):
+                        # Bound for a later /reload even when none takes the event.
+                        hooks = live_context.extensions.hooks
+                        return await hooks.on_target(invocation, session_id, owner)
                     if (
                         live_context.hooks is not None
                         and live_context.session_start_contexts is not None
