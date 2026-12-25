@@ -4,6 +4,7 @@ mod card;
 
 use std::sync::Arc;
 
+use crate::extension_ui::Card;
 use crate::server::{AgentResultOutcome, CheckpointEntry, EffectEntry, HistoryEntry, NoticeEntry};
 use crate::transcript::grouping;
 use crate::transcript::{split_loop_prompt, TranscriptEntry};
@@ -100,6 +101,11 @@ fn effect_segments(effect: &EffectEntry, entry: &TranscriptEntry<'_>) -> Vec<Raw
         .join(" ");
     let body = effect_body(effect, entry);
     vec![seg(header, false, false), seg(body, false, true)]
+}
+
+/// What a copy of a call with a card takes.
+pub(crate) fn card_text(card: &Card, effect: &EffectEntry, entry: &TranscriptEntry<'_>) -> String {
+    card::copied(card, effect.failed(), &effect_body(effect, entry))
 }
 
 fn effect_body(effect: &EffectEntry, entry: &TranscriptEntry<'_>) -> String {

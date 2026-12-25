@@ -6,9 +6,10 @@ use serde_json::{json, Value};
 use vibe_rs::app::App;
 use vibe_rs::extension_ui;
 use vibe_rs::selection::region;
+use vibe_rs::session_nav;
 use vibe_rs::transcript_search;
 
-use crate::session_nav_support::conversation;
+use crate::session_nav_support::{conversation, navigate};
 use crate::support::{down, drag, redraw, row, send_mouse, up};
 
 fn edit(status: &str) -> Value {
@@ -163,6 +164,39 @@ fn a_copy_of_a_card_takes_no_line_numbers_and_signs() {
     app.view.expanded = HashSet::from(["edit".to_owned()]);
     app.view.transcript_cache.invalidate_layout();
     assert_eq!(copy_all(&mut app), "Deploy\nsecret old\nsecret new");
+}
+
+#[test]
+fn c_on_a_card_copies_what_it_shows_and_not_the_result_it_hides() {
+    let copied = |status: &str, expanded: Value| {
+        let mut app = conversation(vec![edit(status)], false);
+        let mut own = diff_card();
+        own["expanded"] = expanded;
+        card(&mut app, 1, own);
+        navigate(&mut app);
+        let item = session_nav::current(&app).cloned().expect("the call");
+        let (transcript, _) = vibe_rs::subagents::active_transcript(&app);
+        session_nav::text::shown(transcript, &item).unwrap_or_default()
+    };
+    let rows = json!([
+        {"kind": "line", "left": [{"text": "app"}], "right": [{"text": "3 s"}]},
+        {"kind": "markdown", "text": "It **works**."},
+        {"kind": "diff", "old": "a = 1", "new": "a = 2"},
+    ]);
+    let shown = "app  3 s\nIt works.\na = 1\na = 2";
+    assert_eq!(copied("completed", rows.clone()), shown);
+    let failed = copied("failed", rows);
+    assert!(
+        failed.starts_with(shown) && failed.contains("no such text"),
+        "{failed}"
+    );
+    // Open, it shows nothing. The closed one does.
+    assert_eq!(
+        copied("completed", json!([])),
+        "before the change\na = 1\na = 2"
+    );
+    // Open, it shows the call's own result.
+    assert!(copied("completed", Value::Null).contains("secret new"));
 }
 
 fn copy_all(app: &mut App) -> String {

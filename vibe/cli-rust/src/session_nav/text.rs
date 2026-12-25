@@ -3,6 +3,7 @@
 use super::items::{Item, Kind};
 use crate::server::HistoryEntry;
 use crate::transcript::{split_loop_prompt, Transcript};
+use crate::transcript_search::card_text;
 use crate::ui::markdown;
 
 /// Whether `c` has anything to copy: what `c` would copy, so it builds the text; frames read it cached.
@@ -31,6 +32,9 @@ pub fn shown(transcript: &Transcript, item: &Item) -> Option<String> {
             [title, body].join("\n").trim().to_owned()
         }
         (Kind::Reasoning, HistoryEntry::Reasoning(reasoning)) => reasoning.text.clone(),
+        (Kind::Subagent | Kind::Tool, HistoryEntry::Effect(effect)) if entry.card.is_some() => {
+            card_text(entry.card?, effect, &entry)
+        }
         (Kind::Subagent, HistoryEntry::Effect(effect)) => match entry.attached_output {
             Some(output) => output.to_owned(),
             None => body(&effect.body()),

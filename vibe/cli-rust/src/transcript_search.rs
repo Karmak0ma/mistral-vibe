@@ -20,6 +20,7 @@ use crate::rail::Item;
 use crate::search_field::Search;
 use crate::selection::RegionId;
 
+pub(crate) use extract::card_text;
 pub use index::{Hit, SearchIndex, Source, MIN_QUERY_CHARS};
 pub use jump::ScrollRequest;
 pub use keys::{handle_key, is_open_key, mouse, paste, step};
