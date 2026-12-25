@@ -1,7 +1,7 @@
 """A program that speaks Claude Code's protocol, for tests without Claude Code.
 
-It asks the provider twice, as Claude Code does after a tool call, and adds to the
-conversation what Claude Code adds. ``STAND_IN_SAYS`` makes it end with that error, and
+It asks the provider twice, as Claude Code does after a tool call, adds to the
+conversation what Claude Code adds, and joins user messages in a row. ``STAND_IN_SAYS`` makes it end with that error, and
 ``STAND_IN_OVERAGE`` report a charge beyond the plan.
 """
 
@@ -55,7 +55,18 @@ def _argument(name: str) -> str:
     return sys.argv[sys.argv.index(name) + 1]
 
 
+def _joined(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    joined: list[dict[str, Any]] = []
+    for message in messages:
+        if joined and joined[-1]["role"] == message["role"] == "user":
+            joined[-1]["content"] += message["content"]
+        else:
+            joined.append(message)
+    return joined
+
+
 def _ask(messages: list[dict[str, Any]]) -> None:
+    messages = _joined(messages)
     messages[-1]["content"].append({"type": "text", "text": "a reminder"})
     messages.append({
         "role": "system",

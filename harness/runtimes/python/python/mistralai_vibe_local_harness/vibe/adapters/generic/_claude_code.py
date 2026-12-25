@@ -456,7 +456,7 @@ class _Call:
             }
             for tool in tools
         ]
-        self.messages = [self._renamed(message) for message in body["messages"]]
+        self.messages = _merged([self._renamed(each) for each in body["messages"]])
         self.extra = self._extra([
             {**tool, "input_schema": _plain_schema(tool["input_schema"])}
             for tool in tools
@@ -507,7 +507,7 @@ class _Call:
             if block["type"] == "text" and not block["text"].strip():
                 continue
             blocks.append(block)
-        return {"role": message["role"], "content": blocks or [_EMPTY]}
+        return {"role": message["role"], "content": blocks}
 
     def _frame(self, message: dict[str, Any]) -> dict[str, Any]:
         message = dict(message)
@@ -552,6 +552,24 @@ class _Call:
 
 _MARK = "cache_control"
 _EMPTY = {"type": "text", "text": "(empty)"}
+
+
+def _merged(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The messages with user messages in a row as one, as Claude Code sends them.
+
+    The results of tools go first in it, where the API wants them.
+    """
+    merged: list[dict[str, Any]] = []
+    for message in messages:
+        if merged and message["role"] == "user" == merged[-1]["role"]:
+            merged[-1]["content"] += message["content"]
+        else:
+            merged.append(message)
+    for message in merged:
+        if message["role"] == "user":
+            message["content"].sort(key=lambda block: block["type"] != "tool_result")
+        message["content"] = message["content"] or [_EMPTY]
+    return merged
 
 
 def _text(content: object) -> str:

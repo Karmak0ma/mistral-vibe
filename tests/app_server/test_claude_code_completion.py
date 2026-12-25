@@ -319,3 +319,51 @@ async def test_a_missing_login_and_a_charge_beyond_the_plan_are_explained(
 
     assert str(signed_out.value) == LOGIN_HINT
     assert result.parts[0].text == "Hello"
+
+
+def said(value: str) -> RustUserMessage:
+    return RustUserMessage(content=text(value))
+
+
+def worked(call: str, answer: str) -> list[Any]:
+    """A tool call and its result."""
+    arguments = RustJsonToolArguments(value={}, raw="{}")
+    return [
+        RustAssistantMessage(
+            content=[RustModelToolCallPart(id=call, name="bash", arguments=arguments)]
+        ),
+        RustToolMessage(
+            tool_call_id=call, name="bash", content=text(answer), outcome="success"
+        ),
+    ]
+
+
+def shape(message: dict[str, Any]) -> list[str]:
+    return [block.get("text", block["type"]) for block in message["content"]]
+
+
+@pytest.mark.asyncio
+async def test_user_messages_in_a_row_are_sent_as_one(
+    environ: dict[str, str], ask: Callable[..., Any]
+) -> None:
+    system = RustSystemMessage(content=text("Be Vibe"))
+    steered = [system, said("first"), *worked("toolu_1", "/x"), said("steer")]
+    async with provider() as served:
+        await ask(served, environ, steered)
+        # The same later, with context that an extension adds after a user message.
+        reply = RustAssistantMessage(content=text("done"))
+        await ask(served, environ, [*steered, reply, said("next"), said("context")])
+
+    now, later = (
+        [shape(each) for each in body["messages"] if each["role"] == "user"]
+        for body in served.bodies
+    )
+    assert now == [["first"], ["tool_result", "steer"]]
+    assert later == [*now, ["next", "context"]]
+    marked = [
+        block.get("text")
+        for message in served.bodies[1]["messages"]
+        for block in message["content"]
+        if "cache_control" in block
+    ]
+    assert marked == ["steer", "context"]
