@@ -7,10 +7,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# By the program file: a command line can name the folder without being a vibe.
-# Not as a pipe in the condition: readlink fails for the processes of others, which
-# pipefail would take for "none is running".
-running="$(readlink /proc/[0-9]*/exe 2>/dev/null | grep '/uv/tools/mistral-vibe/' || true)"
+# By the files each process has mapped: that is the program itself for the CLI, and for
+# a Python process, whose program is the system's Python, the modules it has loaded. A
+# command line can name the folder without being a vibe, and Vibe renames its processes.
+# Not as a pipe in the condition: grep fails for the processes of others, which pipefail
+# would take for "none is running".
+tool="$(uv --color never tool dir)/mistral-vibe"
+running=""
+if [ -d "$tool" ]; then
+  tool="$(cd "$tool" && pwd -P)/"
+  if [ -d /proc/self ]; then
+    running="$(grep -lF -- "$tool" /proc/[0-9]*/maps 2>/dev/null || true)"
+  else
+    running="$(lsof -nP -a -u "$(id -u)" -d txt 2>/dev/null | grep -F -- "$tool" || true)"
+  fi
+fi
 if [ -n "$running" ]; then
   echo "A vibe is running. Close it first." >&2
   exit 1
