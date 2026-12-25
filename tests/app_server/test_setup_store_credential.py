@@ -27,7 +27,7 @@ from vibe.app_server.protocol import (
     SetupSubmitChoicesParams,
 )
 from vibe.core.config import load_dotenv_values
-from vibe.core.paths import GLOBAL_ENV_FILE
+from vibe.core.paths import GLOBAL_ENV_FILE, VIBE_HOME
 from vibe.setup.auth import api_key_persistence
 from vibe.utils.api_keys import held_process_api_key, resolve_api_key
 from vibe.utils.keyring import clear_api_key_keyring_cache
@@ -1154,3 +1154,27 @@ async def test_store_credential_falls_back_to_env_file_on_linux_secret_storage_e
     )
     if os.name != "nt":
         assert stat.S_IMODE(os.stat(GLOBAL_ENV_FILE.path).st_mode) == 0o600
+
+
+@pytest.mark.asyncio
+async def test_a_damaged_accounts_file_is_told_before_the_key_is_stored(
+    monkeypatch: pytest.MonkeyPatch, process_services: ProcessServices
+) -> None:
+    written: list[str] = []
+    monkeypatch.setattr(keyring, "set_password", lambda s, u, p: written.append(p))
+    accounts = VIBE_HOME.path / "accounts.json"
+    accounts.write_text("{damaged", encoding="utf-8")
+    client, client_transport, server_transport = await setup_client(
+        entrypoint="cli", process_services=process_services
+    )
+    try:
+        with pytest.raises(AppServerResponseError, match="Repair the file"):
+            await _store(client, provider="anthropic")
+        assert written == []
+
+        accounts.unlink()
+        assert (await _store(client, provider="anthropic")).outcome == "completed"
+        assert written == ["new-key"]
+    finally:
+        await client_transport.close()
+        await server_transport.close()

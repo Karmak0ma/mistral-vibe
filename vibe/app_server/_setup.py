@@ -40,7 +40,7 @@ from vibe.app_server.protocol import (
     SetupSubmitChoicesParams,
     SetupSubmitChoicesResponse,
 )
-from vibe.core.accounts import note_key_saved
+from vibe.core.accounts import AccountError, check_key_can_be_noted, note_key_saved
 from vibe.core.config import (
     DEFAULT_ACTIVE_MODEL_CONFIG,
     DEFAULT_MISTRAL_BROWSER_AUTH_BASE_URL,
@@ -349,6 +349,12 @@ class SetupRequestHandler:
             raise RequestFailure(
                 ProtocolErrorCode.INVALID_PARAMS, "OIDC mode requires browser sign-in."
             )
+        try:
+            check_key_can_be_noted(target_provider.name)
+        except AccountError as error:
+            raise RequestFailure(
+                ProtocolErrorCode.INTERNAL_ERROR, str(error)
+            ) from error
         # Blocking persistence runs inline (not in a thread): the telemetry it
         # emits needs the running loop. The orchestrator built above is reused
         # for that telemetry instead of paying a second config build.

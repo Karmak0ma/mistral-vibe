@@ -143,6 +143,16 @@ def _write(accounts: Mapping[str, Account]) -> None:
         raise
 
 
+def check_key_can_be_noted(provider: str) -> None:
+    """Raise ``AccountError`` when ``note_key_saved`` could not add ``provider``.
+
+    For before the key is stored: afterwards the user would read of a failure although
+    the key is there, and would not find its models.
+    """
+    if provider in KEY_VARIABLES:
+        _stored()
+
+
 def note_key_saved(provider: str) -> None:
     """Offer the models of ``provider`` now that Vibe has a key for it."""
     if provider in KEY_VARIABLES:
@@ -320,6 +330,7 @@ __all__ = [
     "account_configuration",
     "accounts_locked",
     "add_models",
+    "check_key_can_be_noted",
     "copilot_default_base",
     "is_account_model",
     "known_models",
