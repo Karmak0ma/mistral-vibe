@@ -261,7 +261,7 @@ async fn run(
     let show_unready_config = cached_startup_config.is_none();
     let startup_config = cached_startup_config.unwrap_or_default();
     let resolved_auto = vibe_rs::theme_detection::resolve_auto_theme();
-    ui::theme::prepare_active(&startup_config.theme, resolved_auto);
+    let theme_problems = ui::theme::prepare_with_user_themes(&startup_config.theme, resolved_auto);
     // The worktree is prepared before the TUI exists: wait the server's
     // preparation out right here, with its two stderr lines, and let the
     // terminal start only once the
@@ -408,6 +408,9 @@ async fn run(
         return Ok(code);
     }
     vibe_rs::event_handler::announce_resume(&mut app);
+    for problem in &theme_problems {
+        vibe_rs::notices::warn(&mut app, problem);
+    }
     if !show_unready_config {
         vibe_rs::event_handler::show_dangerous_directory_warning(&mut app);
     }

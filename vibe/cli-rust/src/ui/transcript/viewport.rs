@@ -7,7 +7,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Wrap};
 use ratatui::{buffer::Buffer, Frame};
 
-use super::{entry, paint, search_highlight, table_cells, Outline};
+use super::{block, entry, paint, search_highlight, table_cells, Outline};
 
 mod hits;
 
@@ -15,7 +15,7 @@ use crate::selection::{RowChrome, TableCellHit};
 use crate::transcript::Transcript;
 use crate::ui::markdown;
 use crate::utils::transcript_cache::{QueueSpacer, TranscriptLayout};
-pub(super) use hits::{push_card_gutters, push_chrome};
+pub(super) use hits::{push_card_gutters, push_chrome, railed};
 
 pub(super) fn document_height(
     banner: &[Line<'static>],
@@ -211,6 +211,7 @@ pub(super) fn render(
             let rows = (rail_top, content_top, visible_bottom);
             hits::push_edges((chrome, outlines), rows, area.x, &expansion, &value);
         }
+        let block = block::Block::of(&value, &rendered, details, &expansion);
         paint::entry(
             frame,
             area,
@@ -221,6 +222,10 @@ pub(super) fn render(
             |buffer, rect, offset, lines, folds, entry_links| {
                 if !content_visible {
                     return;
+                }
+                // First, so a match and a hovered link show on it.
+                if let Some(block) = &block {
+                    block.paint(buffer, rect, offset);
                 }
                 if let Some(highlight) = highlight {
                     let skip = search_highlight::header_rows(&value, details, expansion.details);

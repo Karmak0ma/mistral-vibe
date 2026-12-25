@@ -175,5 +175,10 @@ pub(super) fn paint(f: &mut Frame, area: Rect, measured: Option<&Measured>) -> O
     for (row, line) in lines.lines().iter().skip(hidden).enumerate() {
         buffer.set_line(rect.x, rect.y + row as u16, line, rect.width);
     }
+    if let Some(color) = theme::blocks().user {
+        // Its separator stays, as the conversation goes on right under it.
+        let height = rect.height - 1;
+        super::block::fill(buffer, Rect { height, ..rect }, color);
+    }
     Some(rect)
 }

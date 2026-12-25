@@ -10,6 +10,7 @@ pub mod oklab;
 pub mod on_bg;
 mod registry;
 pub(crate) mod syntax;
+pub mod user;
 
 pub use context::{context_buffer, context_palette, context_track};
 pub use fixed::{LOADING_GRADIENT, ORANGE};
@@ -20,14 +21,39 @@ pub use markdown::{
     md_widget_marker, md_widget_quote_bar,
 };
 pub use registry::{
-    active, active_index, ansi_background, chip_background, resolve, selection_fg, selection_fg_of,
-    set_active_index, ALL, AUTO_NAME,
+    active, active_index, ansi_background, blocks, chip_background, resolve, selection_fg,
+    selection_fg_of, set_active_index, ALL, AUTO_NAME,
 };
 
 /// Seed the detected `auto` palette, then activate the configured name.
 pub fn prepare_active(name: &str, resolved_auto: &str) {
     registry::set_auto(resolved_auto);
     set_active(name);
+}
+
+/// As [`prepare_active`], with the user's own themes: those are read once `auto`, which they may extend, is known.
+/// Returns what is wrong with their files.
+pub fn prepare_with_user_themes(name: &str, resolved_auto: &str) -> Vec<String> {
+    registry::set_auto(resolved_auto);
+    let problems = load_user_themes();
+    set_active(name);
+    problems
+}
+
+/// Read the user's themes anew, and show the configured one as its file is now. Returns what is wrong with their files.
+pub fn reload_user_themes(name: &str) -> Vec<String> {
+    let problems = load_user_themes();
+    // A built-in theme is what it was, and may be a preview.
+    if active_index() >= ALL.len() || user::position_of(name).is_some() {
+        set_active(name);
+    }
+    problems
+}
+
+fn load_user_themes() -> Vec<String> {
+    crate::utils::paths::vibe_home()
+        .map(|home| user::load(&home.join("themes")))
+        .unwrap_or_default()
 }
 
 /// Point the palette at the configured theme; unknown names resolve as `auto`.
@@ -136,15 +162,17 @@ pub fn merged() -> Color {
     fixed::MERGED
 }
 
-// Completed-effect row: dim $primary verb and muted grey message.
+// Completed-effect row: dim $primary verb and muted grey message. Dimmed is toward the background,
+// so on a block of another color it would only be hard to read, and the block sets the call apart.
 pub fn effect_verb() -> Color {
-    if is_ansi() {
+    if is_ansi() || blocks().tool.is_some() {
         return primary();
     }
     blend(background(), primary(), 0.55)
 }
 pub fn effect_message() -> Color {
-    blend(background(), foreground(), 0.55)
+    let strength = if blocks().tool.is_some() { 0.8 } else { 0.55 };
+    blend(background(), foreground(), strength)
 }
 
 /// $primary — used bold for the keys in shortcut hints and the block cursor.

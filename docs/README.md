@@ -10,4 +10,5 @@ Welcome to the Mistral Vibe documentation! For basic setup, see the [main README
 - **[Programmatic Mode](programmatic-mode.md)** - `vibe --prompt` options, exit codes, and the experimental agent socket and run server.
 - **[Other model providers](providers.md)** - Use a Claude, ChatGPT or GitHub Copilot plan, or an Anthropic or OpenAI key.
 - **[Python Extensions](extensions.md)** - Change what the model is sent, add tools and slash commands, and save state, in Python.
+- **[Your own themes](themes.md)** - Change the colors of Vibe, and give messages, thinking and tool calls backgrounds of their own.
 - **[Managed Shell Tools](managed-shell-tools.md)** - OS-native shell tools and their Windows configuration.

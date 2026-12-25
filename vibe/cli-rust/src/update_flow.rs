@@ -117,7 +117,11 @@ pub async fn run_check_upgrade() -> std::process::ExitCode {
 /// config so the caller can seed the trust policy from it (ADR 0015).
 fn prepare_theme_from_startup_cache() -> utils::startup_cache::StartupConfig {
     let config = utils::startup_cache::StartupConfig::load().unwrap_or_default();
-    ui::theme::prepare_active(&config.theme, crate::theme_detection::resolve_auto_theme());
+    // The session that follows shows what is wrong with a theme file.
+    ui::theme::prepare_with_user_themes(
+        &config.theme,
+        crate::theme_detection::resolve_auto_theme(),
+    );
     config
 }
 

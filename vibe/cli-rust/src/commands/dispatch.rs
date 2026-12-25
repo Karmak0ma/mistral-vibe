@@ -42,6 +42,7 @@ pub(super) fn run_command(
         "/proxy-setup" => crate::proxy_setup::open(app, client),
         "/theme" => {
             crate::terminal_events::refresh_palette();
+            theme_picker::reload_user_themes(app);
             theme_picker::open(app);
         }
         "/model" => model_picker::open(app, client),

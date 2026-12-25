@@ -89,6 +89,14 @@ pub(in crate::ui::transcript) fn queue_header_line(
     Line::from(spans)
 }
 
+/// What ends a settled prompt: a line, or the padding of its block when the theme gives it a background.
+fn push_end(lines: &mut LinkedLines, width: u16) {
+    match theme::blocks().user {
+        Some(_) => lines.push_gap(),
+        None => push_separator(lines, width),
+    }
+}
+
 pub(super) fn push_separator(lines: &mut LinkedLines, width: u16) {
     lines.push(Line::from(Span::styled(
         "─".repeat(width.max(1) as usize),
@@ -149,9 +157,10 @@ pub(super) fn prompt_styles(looped: bool, pending: bool, selected: bool) -> (Sty
         true => theme::primary(),
         false => theme::ORANGE,
     };
+    let color = theme::blocks().user_text.unwrap_or_else(theme::foreground);
     let content = match selected {
-        true => theme::text(theme::foreground()).add_modifier(Modifier::BOLD | Modifier::REVERSED),
-        false => theme::text(theme::foreground()).add_modifier(emphasis),
+        true => theme::text(color).add_modifier(Modifier::BOLD | Modifier::REVERSED),
+        false => theme::text(color).add_modifier(emphasis),
     };
     (theme::text(marker_color).add_modifier(emphasis), content)
 }
@@ -193,7 +202,7 @@ pub(super) fn push_user(
         let prompt = (text.as_str(), loop_hook_rows(hook_lines, width));
         push_loop_prompt(lines, prompt, fired, expanded, styles, content_width);
         if !pending && !followed_by_user {
-            push_separator(lines, width);
+            push_end(lines, width);
         }
         return;
     }
@@ -257,7 +266,7 @@ pub(super) fn push_user(
     }
     lines.append(hook_rows(hook_lines, width));
     if !pending && !followed_by_user && !steer {
-        push_separator(lines, width);
+        push_end(lines, width);
     }
 }
 

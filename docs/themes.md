@@ -1,0 +1,55 @@
+# Your own themes
+
+A theme is a file `~/.vibe/themes/<name>.toml`. It starts from one of Vibe's themes and
+changes the colors it names. `/theme` lists it under the name of the file.
+
+```toml
+extends = "monokai"      # one of Vibe's themes; without it `auto`
+
+[colors]
+background = "#2c2e34"
+primary = "#76cce0"
+
+[blocks]
+user = "#313b42"
+tool = "#3c4c43"
+tool_error = "#523c45"
+```
+
+Two lines are enough to give one of Vibe's themes blocks: `[blocks]` and, for example,
+`user = "#313b42"`.
+
+An edit of the file shows after `/theme` (`Esc` leaves the picker) or `/reload`. A color is
+`"#rrggbb"`. Vibe says which settings are wrong and leaves only those out. A file
+that is not valid TOML, that has the name of one of Vibe's themes, or that extends an unknown
+one does not load.
+
+## `[blocks]`: tell the parts of a conversation apart
+
+Each is the background of one kind of entry. One that is left out stays on the plain
+background, as in all of Vibe's themes.
+
+| Color | What it is behind |
+|---|---|
+| `user` | Your messages, also the one pinned at the top |
+| `assistant` | The answers of the model |
+| `thinking` | Its thinking |
+| `tool` | A tool call that ended well |
+| `tool_running` | A tool call that runs; without it `tool` |
+| `tool_error` | A tool call that failed; without it `tool` |
+
+`user_text` and `thinking_text` are the colors of the text itself.
+
+The rows of a diff and a card of an extension with a background of its own keep theirs. Calls
+that are folded into one line, as without `transcript_preview_lines`, get no block until the
+line is opened.
+
+## `[colors]`: the rest of the screen
+
+`background`, `foreground`, `primary`, `secondary`, `accent`, `success`, `warning`, `error`,
+`surface` (boxes), `border`, `selection` and `scrollbar`.
+
+- After a change of `background`, `foreground` or `primary`, the last four follow from them
+  unless the file has them too. The background also decides whether the theme is a dark one.
+- `auto`, `ansi-dark` and `ansi-light` use the colors and the background of your terminal. To
+  set `background`, extend another theme.
