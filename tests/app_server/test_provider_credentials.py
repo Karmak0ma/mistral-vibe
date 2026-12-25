@@ -7,6 +7,8 @@ import sys
 from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import PropertyMock, patch
 
+from filelock import Timeout
+import httpx2
 import keyring
 from keyring.errors import KeyringError
 import pytest
@@ -1955,8 +1957,6 @@ async def _run_completion_against_response(
     base_url: str = "",
     region: str = "",
 ) -> Any:
-    import httpx2
-
     from mistralai_vibe_local_harness.protocol import (
         RustLLMCallAction,
         RustModelInputUpdate,
@@ -2518,3 +2518,60 @@ async def test_a_refused_chatgpt_token_is_replaced_before_the_next_request(
     assert (first.token, second.token) == ("first", "second")
     assert isinstance(last, ProviderAuthRequired)
     assert "/login chatgpt" in (last.message or "")
+
+
+@pytest.mark.parametrize("failure", [httpx2.ConnectError("offline"), Timeout("lock")])
+@pytest.mark.asyncio
+async def test_a_chatgpt_token_that_cannot_be_renewed_now_is_renewed_later(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception
+) -> None:
+    """*Prepare*: A ChatGPT token that OpenAI refuses while it cannot be renewed.
+    *Do*: Report the refusal, resolve, and resolve again when the network is back.
+    *Assert*: The report does not raise, the user is asked to try again and not to sign
+      in, the refused token is not sent again, and the new one is.
+    """
+    from vibe.core.accounts import chatgpt
+
+    failures = [failure, failure]
+
+    def access_token(*, refused: str | None = None) -> str:
+        if refused is None:
+            return "first"
+        if failures:
+            raise failures.pop()
+        return "second"
+
+    monkeypatch.setattr(chatgpt, "access_token", access_token)
+    provider = _provider("chatgpt", api_key_env_var="", api_style="openai-chatgpt")
+    service = ProviderCredentialService(_orchestrator(_config(provider)))
+
+    first = await service.resolve()
+    assert isinstance(first, ProviderCredentialSnapshot)
+    await service.reject(observed_revision=first.revision, reason="http_unauthorized")
+    offline = await service.resolve()
+    online = await service.resolve()
+
+    assert isinstance(offline, ProviderAuthRequired)
+    assert offline.reason == "unavailable"
+    assert "try again" in (offline.message or "")
+    assert isinstance(online, ProviderCredentialSnapshot)
+    assert online.token == "second"
+
+
+@pytest.mark.asyncio
+async def test_an_ended_chatgpt_token_without_a_network_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from vibe.core.accounts import chatgpt
+
+    def access_token(*, refused: str | None = None) -> str:
+        raise httpx2.ConnectError("offline")
+
+    monkeypatch.setattr(chatgpt, "access_token", access_token)
+    provider = _provider("chatgpt", api_key_env_var="", api_style="openai-chatgpt")
+    service = ProviderCredentialService(_orchestrator(_config(provider)))
+
+    result = await service.resolve()
+
+    assert isinstance(result, ProviderAuthRequired)
+    assert result.reason == "unavailable"

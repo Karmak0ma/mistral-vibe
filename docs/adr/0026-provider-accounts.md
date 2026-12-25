@@ -25,6 +25,15 @@ models by hand and could not use a subscription.
 - **Sealed thinking goes back only to the model it came from.** Another model or account
   refuses the whole request, which would end a conversation at a change of model. Each
   reasoning part records its provider and model for this.
+- **Thinking is left out once what came before it has changed.** Newer Claude models bind
+  each thinking block to the system prompt, the tools and the messages sent before it
+  (<https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks>),
+  and refuse the request when these are others, as after an edit by an extension. The
+  Anthropic API can be asked to drop such blocks. Claude Code, Bedrock and Vertex cannot
+  be from here, so each block keeps a digest of what was sent before it (`vibe_prefix`,
+  never sent), and is only sent after the same again. Dropping everything after an edit
+  would be simpler, but would also lose the thinking made since, which is valid. A block
+  from before the digest was kept is sent as it is.
 - **Claude Code is a transport, not an agent.** `ClaudeCodeClient` takes the place of the
   HTTP client under the Anthropic adapter. It returns the provider's own stream, so
   parsing, retries, usage and cancelling are the same code as for a key. It is a port of
@@ -34,7 +43,9 @@ models by hand and could not use a subscription.
 - **Vibe's conversation wins.** Claude Code gets the whole conversation, but adds
   reminders to it and drops thinking it cannot place. The relay puts Vibe's messages back
   and refuses a request with another number of user messages, which a new version of
-  Claude Code could cause.
+  Claude Code could cause. User messages in a row are one message, as Claude Code itself
+  makes them. A text that starts with a slash gets there without it, or Claude Code would
+  run it as a command; the model gets the real one.
 - **Accounts are a configuration layer** just above the defaults (`AccountsLayer`), read
   from `accounts.json`. Everything that works with models needs no other source, and the
   user's own entries win.
@@ -48,6 +59,8 @@ models by hand and could not use a subscription.
 
 - A change of Claude Code's protocol can break its models until Vibe follows. The error
   names Claude Code. `VIBE_TEST_CLAUDE_CODE=1` runs the tests against the installed one.
+- Claude Code tells the model the date before the first reply. At midnight, and after its
+  update, the earlier thinking of a conversation is therefore left out once.
 - The model facts age. A newer model works with cautious assumptions until
   `models.json` is made again.
 - GitHub can end the Copilot sign-in without notice. When it does, look at what pi did.

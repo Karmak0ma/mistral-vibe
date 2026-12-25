@@ -22,6 +22,7 @@ from vibe.core.accounts import (
     COPILOT,
     KEY_VARIABLES,
     OPENAI,
+    AccountError,
     known_models,
     read_accounts,
     remove_account,
@@ -68,6 +69,13 @@ def account_commands() -> ExtensionAPI:
 
 
 async def _login(args: str, session: SessionContext) -> CommandResult:
+    try:
+        return await _signing_in(args, session)
+    except AccountError as error:
+        return CommandResult(text=str(error))
+
+
+async def _signing_in(args: str, session: SessionContext) -> CommandResult:
     named, _, rest = args.strip().partition(" ")
     provider = await _chosen(named, list(_LABELS), "Sign in to", session)
     if provider is None:
@@ -84,6 +92,13 @@ async def _login(args: str, session: SessionContext) -> CommandResult:
 
 
 async def _logout(args: str, session: SessionContext) -> CommandResult:
+    try:
+        return await _signing_out(args, session)
+    except AccountError as error:
+        return CommandResult(text=str(error))
+
+
+async def _signing_out(args: str, session: SessionContext) -> CommandResult:
     accounts = [name for name in _LABELS if name == _MISTRAL or name in read_accounts()]
     provider = await _chosen(args.strip(), accounts, "Sign out of", session)
     if provider is None:
@@ -140,7 +155,7 @@ async def _login_claude_code() -> CommandResult:
 
 
 async def _login_chatgpt(session: SessionContext) -> CommandResult:
-    from vibe.core.accounts.chatgpt import REDIRECT_URI, ChatGPTError, SignIn
+    from vibe.core.accounts.chatgpt import REDIRECT_URI, SignIn
     from vibe.setup.auth._oidc_callback import OidcCallback
     from vibe.setup.auth._oidc_config import OidcError
 
@@ -166,7 +181,7 @@ async def _login_chatgpt(session: SessionContext) -> CommandResult:
                 models = await asyncio.to_thread(attempt.finish, address)
             finally:
                 pasted.cancel()
-    except (ChatGPTError, OidcError) as error:
+    except OidcError as error:
         return CommandResult(text=str(error))
     except httpx2.HTTPError as error:
         return CommandResult(text=f"OpenAI could not be reached: {error}")
@@ -183,7 +198,7 @@ async def _answer(session: SessionContext, detail: str) -> str | None:
 
 
 async def _login_copilot(address: str, session: SessionContext) -> CommandResult:
-    from vibe.core.accounts.copilot import CopilotError, SignIn
+    from vibe.core.accounts.copilot import SignIn
 
     try:
         attempt = await asyncio.to_thread(SignIn.begin, address)
@@ -201,8 +216,6 @@ async def _login_copilot(address: str, session: SessionContext) -> CommandResult
         finally:
             cancelled.cancel()
         models = await asyncio.to_thread(attempt.finish, token)
-    except CopilotError as error:
-        return CommandResult(text=str(error))
     except httpx2.HTTPError as error:
         return CommandResult(text=f"GitHub could not be reached: {error}")
     return _signed_in("your GitHub Copilot plan", COPILOT, models)

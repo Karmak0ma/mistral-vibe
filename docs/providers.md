@@ -21,7 +21,12 @@ Mistral account.
 
 Each start of Vibe asks your plans in the background which models they have, and adds
 new ones to `/model` a few seconds later. It takes none away, so that a session does not
-lose its model; `/login ...` again makes the list anew.
+lose its model; `/login ...` again makes the list anew. A ChatGPT plan is only asked while
+its token still works, for renewing it is left to the next request to a model.
+
+If `~/.vibe/accounts.json` is damaged, Vibe starts without these accounts and does not
+write to the file, so that no account in it is lost. Repair it, or move it away and sign
+in again.
 
 ## Claude subscription
 
@@ -46,6 +51,8 @@ and `/login claude` in Vibe. Run that again after your plan changes.
   `VIBE_CLAUDE_CODE_ALLOW_USAGE_CREDITS=1` to allow it.
 - `ANTHROPIC_API_KEY` is not passed on to Claude Code. Variables that send its requests
   elsewhere, such as `ANTHROPIC_BASE_URL`, are refused.
+- Claude Code gets your proxy settings, with this computer added to `NO_PROXY`: it reaches
+  Vibe there, and a proxy must not see that.
 - `VIBE_CLAUDE_CODE_COMMAND` names another program than `claude`.
 
 Anthropic has announced, and then postponed, that use of this kind will be billed apart

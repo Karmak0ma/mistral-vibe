@@ -6,6 +6,7 @@ import base64
 import binascii
 from collections.abc import Sequence
 from functools import cache
+import hashlib
 from http import HTTPStatus
 import json
 import logging
@@ -48,6 +49,14 @@ logger = logging.getLogger(__name__)
 # failing the request. The field needs this beta.
 THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
 THINKING_BLOCK_BINDING: dict[str, Any] = {"prefix_mismatch_behavior": "drop_block"}
+
+# Where a thinking block keeps the digest of what was sent before it. For providers
+# that cannot be asked to drop a stale block; never part of a request.
+PREFIX_KEY = "vibe_prefix"
+# For a block that came after other content of its reply. A replay puts the thinking
+# first, so what was before the block is never there again.
+_MOVED = ""
+_CACHE_KEY = "cache_control"
 
 # The HTTP status of each transient error type, so an error event inside a
 # stream is retried like the same error before the stream. 529 is Anthropic's
@@ -143,6 +152,102 @@ def _with_narration_as_text(message: LLMMessage) -> LLMMessage:
     )
 
 
+def _content_blocks(content: Any) -> list[dict[str, Any]]:
+    return [{"type": "text", "text": content}] if isinstance(content, str) else content
+
+
+def _without(block: dict[str, Any], *names: str) -> dict[str, Any]:
+    return {name: value for name, value in block.items() if name not in names}
+
+
+class _Prefix:
+    """The digest of a request so far, over what Anthropic compares.
+
+    That is the system prompt, the tools and the messages, as parsed JSON and without
+    cache marks. Neighbours of the same role count as one message, as the API merges
+    them. Anthropic does not compare the text of earlier thinking blocks, but which
+    ones there are, so they count too.
+    """
+
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self._hash = hashlib.sha256()
+        self._role: str | None = None
+        for name in ("system", "tools"):
+            self._add([
+                _without(block, _CACHE_KEY)
+                for block in _content_blocks(payload.get(name) or [])
+            ])
+
+    def _add(self, value: Any) -> None:
+        self._hash.update(json.dumps(value, sort_keys=True).encode() + b"\n")
+
+    def add(self, message: dict[str, Any]) -> None:
+        if message["role"] != self._role:
+            self._role = message["role"]
+            self._add(self._role)
+        for block in _content_blocks(message["content"]):
+            self._add(_without(block, _CACHE_KEY))
+
+    @property
+    def digest(self) -> str:
+        return self._hash.copy().hexdigest()
+
+
+def drop_stale_thinking(payload: dict[str, Any]) -> str:
+    """Leave out the thinking blocks that Anthropic would refuse in this request.
+
+    A block is bound to all that was sent before it when it was made. One without a
+    digest, from before it was kept, stays. A dropped block is missing for the later
+    ones as well, so the digest is over what is left. Returns that of the request, to
+    which the thinking of its reply is bound.
+    """
+    prefix = _Prefix(payload)
+    messages: list[dict[str, Any]] = []
+    for message in payload["messages"]:
+        if message["role"] == "assistant":
+            content: list[dict[str, Any]] = []
+            digest = prefix.digest
+            for block in message["content"]:
+                if block.get(PREFIX_KEY, digest) == digest:
+                    content.append(_without(block, PREFIX_KEY))
+                elif _is_narration(block):
+                    # The user read it, so it stays, as the text it is.
+                    content.extend(_text_blocks(block.get("thinking")))
+            if not content:
+                continue
+            message = {**message, "content": content}
+        prefix.add(message)
+        messages.append(message)
+    payload["messages"] = messages
+    return prefix.digest
+
+
+def bound_to(message: LLMMessage, prefix: str) -> LLMMessage:
+    """The reply with ``prefix`` kept in its thinking blocks."""
+    blocks = [
+        {PREFIX_KEY: prefix, **block}
+        if block.get("type") in REASONING_BLOCK_TYPES
+        else block
+        for block in message.reasoning_payloads or []
+    ]
+    return message.model_copy(update={"reasoning_payloads": blocks or None})
+
+
+def _narration_was_edited(message: LLMMessage) -> bool:
+    """Whether the reply's text is no longer the one its narration blocks have.
+
+    An extension can change the text, but not the blocks. A reply whose narration was
+    never shown as text (see ``_with_narration_as_text``) has it in its reasoning.
+    """
+    blocks = message.reasoning_payloads
+    narration = _narration_text(blocks)
+    return (
+        bool(narration)
+        and not (message.content or "").startswith(narration)
+        and _thinking_text(blocks, narration=False) == (message.reasoning_content or "")
+    )
+
+
 def _image_blocks(msg: LLMMessage) -> list[dict[str, Any]]:
     return [
         {
@@ -201,6 +306,10 @@ class AnthropicMapper:
             for block in msg.reasoning_payloads or []
             if block.get("type") in REASONING_BLOCK_TYPES
         ]
+        if _narration_was_edited(msg):
+            # The blocks would bring the old text back. All of them go: the API takes
+            # the thinking of a reply whole or not at all.
+            content = []
         # Narration already travels in its own block above.
         content.extend(
             _text_blocks(
@@ -373,7 +482,8 @@ class AnthropicAdapter(APIAdapter):
         "prompt-caching-2024-07-31,"
         "context-1m-2025-08-07"
     )
-    # Whether the provider takes ``thinking.block_binding`` and its beta.
+    # Whether the provider takes ``thinking.block_binding`` and its beta. Without them
+    # Vibe itself leaves the stale blocks out.
     BINDS_THINKING_BLOCKS: ClassVar[bool] = True
 
     def __init__(self) -> None:
@@ -382,6 +492,7 @@ class AnthropicAdapter(APIAdapter):
         # reassembled here and emitted once complete. This state is per-response,
         # which is why the adapter is built per request rather than shared.
         self._open_reasoning_blocks: dict[int, dict[str, Any]] = {}
+        self._answered = False
 
     @staticmethod
     def _build_system_blocks(system_prompt: str | None) -> list[dict[str, Any]]:
@@ -423,6 +534,19 @@ class AnthropicAdapter(APIAdapter):
         payload.update(
             anthropic_thinking_fields(thinking, reasoning_support, wire_max_tokens)
         )
+
+    def _settle_thinking(self, payload: dict[str, Any], model_name: str) -> str | None:
+        """Take Vibe's digests out of the payload, and the stale thinking with them
+        where the provider would refuse it. Returns what the reply is bound to there.
+        """
+        if not self.BINDS_THINKING_BLOCKS and binds_thinking_blocks(model_name):
+            return drop_stale_thinking(payload)
+        for message in payload["messages"]:
+            if message["role"] == "assistant":
+                message["content"] = [
+                    _without(block, PREFIX_KEY) for block in message["content"]
+                ]
+        return None
 
     def _apply_top_p(self, payload: dict[str, Any], top_p: float | None) -> None:
         """Put ``top_p`` on a payload whose thinking config is already set."""
@@ -514,6 +638,7 @@ class AnthropicAdapter(APIAdapter):
         ):
             payload["thinking"]["block_binding"] = dict(THINKING_BLOCK_BINDING)
             beta_features = f"{beta_features},{THINKING_BINDING_BETA}"
+        prefix = self._settle_thinking(payload, model_name)
 
         headers = {
             "Content-Type": "application/json",
@@ -525,7 +650,7 @@ class AnthropicAdapter(APIAdapter):
             headers["x-api-key"] = api_key
 
         body = json.dumps(payload).encode("utf-8")
-        return PreparedRequest(self.endpoint, headers, body)
+        return PreparedRequest(self.endpoint, headers, body, prefix=prefix)
 
     def parse_response(
         self, data: dict[str, Any], provider: ProviderView | None = None
@@ -566,6 +691,7 @@ class AnthropicAdapter(APIAdapter):
     def _parse_message_start(self, data: dict[str, Any]) -> LLMChunk:
         # The executor reads the start's usage from the raw event.
         self._open_reasoning_blocks.clear()
+        self._answered = False
         return LLMChunk(message=LLMMessage(role=Role.assistant, content=None))
 
     def _parse_content_block_start(self, data: dict[str, Any]) -> LLMChunk | None:
@@ -573,8 +699,13 @@ class AnthropicAdapter(APIAdapter):
         index = data.get("index", 0)
         block_type = content_block.get("type")
 
+        if block_type not in REASONING_BLOCK_TYPES:
+            self._answered = True
         if block_type in REASONING_BLOCK_TYPES:
-            self._open_reasoning_blocks[index] = dict(content_block)
+            block = dict(content_block)
+            if self._answered and not self.BINDS_THINKING_BLOCKS:
+                block[PREFIX_KEY] = _MOVED
+            self._open_reasoning_blocks[index] = block
             if block_type == "redacted_thinking":
                 return None
             return LLMChunk(
@@ -660,4 +791,10 @@ class AnthropicAdapter(APIAdapter):
         )
 
 
-__all__ = ["AnthropicAdapter", "AnthropicMapper"]
+__all__ = [
+    "PREFIX_KEY",
+    "AnthropicAdapter",
+    "AnthropicMapper",
+    "bound_to",
+    "drop_stale_thinking",
+]

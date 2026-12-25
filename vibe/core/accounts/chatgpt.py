@@ -24,10 +24,10 @@ from vibe.core.accounts import (
     CHATGPT,
     Account,
     AccountError,
-    accounts_locked,
     read_accounts,
     save_account,
 )
+from vibe.core.accounts._tokens import Tokens
 from vibe.utils.http import build_ssl_context
 
 _AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize"
@@ -39,8 +39,6 @@ _NEEDED_SCOPE = "chatgpt.tokens.use.direct"
 _SCOPE = f"openid profile email offline_access resource.invoke {_NEEDED_SCOPE}"
 # OpenAI allows this address only.
 REDIRECT_URI = "http://127.0.0.1:1455/auth/callback"
-# So that a long request does not start with a token that is about to end.
-_REFRESH_EARLY_S = 180
 _REFUSED_STATUSES = frozenset({400, 401, 403})
 
 SIGN_IN_AGAIN = "Your ChatGPT sign-in has ended. Run /login chatgpt to sign in again."
@@ -124,24 +122,14 @@ class SignIn:
 
 def access_token(*, refused: str | None = None) -> str:
     """A token that works now. ``refused`` is one OpenAI did not take."""
-    account = _account()
-    if _is_good(account, refused):
-        return account["access"]
-    with accounts_locked():
-        # Another Vibe may have done it while this one waited.
-        account = _account()
-        if not _is_good(account, refused):
-            account |= _tokens(
-                {
-                    "grant_type": "refresh_token",
-                    "client_id": account["client"],
-                    "refresh_token": account["refresh"],
-                    "resource": _RESOURCE,
-                },
-                refused=SIGN_IN_AGAIN,
-            )
-            save_account(CHATGPT, account)
-        return account["access"]
+    return _TOKENS.working(refused)
+
+
+def fresh_token() -> str | None:
+    """The stored token, if it still works. For what may be stopped at any time: a
+    refresh token works once, and is lost when nobody waits for the answer.
+    """
+    return _TOKENS.fresh()
 
 
 def _account() -> Account:
@@ -151,11 +139,19 @@ def _account() -> Account:
     return account
 
 
-def _is_good(account: Account, refused: str | None) -> bool:
-    return (
-        account["access"] != refused
-        and time.time() < account.get("expires", 0) - _REFRESH_EARLY_S
+def _renewed(account: Account) -> dict[str, Any]:
+    return _tokens(
+        {
+            "grant_type": "refresh_token",
+            "client_id": account["client"],
+            "refresh_token": account["refresh"],
+            "resource": _RESOURCE,
+        },
+        refused=SIGN_IN_AGAIN,
     )
+
+
+_TOKENS = Tokens(CHATGPT, _account, _renewed, early_s=180)
 
 
 def offered_models(token: str) -> list[dict[str, Any]]:
@@ -205,5 +201,6 @@ __all__ = [
     "ChatGPTError",
     "SignIn",
     "access_token",
+    "fresh_token",
     "offered_models",
 ]

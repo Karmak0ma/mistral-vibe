@@ -314,6 +314,7 @@ async def execute_generic_completion(
             on_delta=on_delta,
             malformed=malformed,
             provider_attempt=provider_attempt,
+            prefix=request.prefix,
         )
 
     # Snapshots: the hop below lets the loop run on while they are read.
@@ -558,6 +559,7 @@ async def _complete_once(
     on_delta: ProviderDeltaObserver | None = None,
     malformed: MalformedToolCalls | None = None,
     provider_attempt: ProviderAttempt,
+    prefix: str | None = None,
 ) -> RustCompletionResult:
     # Adapters buffer parse state, so a retried attempt gets a fresh one.
     adapter = _get_adapter(provider.api_style)
@@ -625,10 +627,15 @@ async def _complete_once(
         )
     usage = reply_token_usage(wire, raw_usage)
     provider_attempt.report_usage(usage)
+    message = adapter.finish_message(accumulated.message)
+    if prefix is not None:
+        from mistralai_vibe_local_harness.vibe.adapters.generic._anthropic import (
+            bound_to,
+        )
+
+        message = bound_to(message, prefix)
     return _to_completion_result(
-        accumulated.model_copy(
-            update={"message": adapter.finish_message(accumulated.message)}
-        ),
+        accumulated.model_copy(update={"message": message}),
         wire=wire,
         usage=usage,
         source=CompletionSource(provider=provider.name, model=model),

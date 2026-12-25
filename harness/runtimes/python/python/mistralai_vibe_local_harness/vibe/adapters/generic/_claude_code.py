@@ -49,8 +49,14 @@ from uuid import uuid4
 import httpx2
 
 from mistralai_vibe_local_harness.vibe.adapters.generic._anthropic import (
+    PREFIX_KEY,
     AnthropicAdapter,
+    drop_stale_thinking,
 )
+from mistralai_vibe_local_harness.vibe.adapters.generic._model import (
+    REASONING_BLOCK_TYPES,
+)
+from mistralai_vibe_local_harness.vibe.completion_profile import binds_thinking_blocks
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +97,8 @@ _CONFLICTING_FLAGS = (
 # Not inherited: the key would replace the subscription, and the others describe a
 # Claude Code that Vibe itself runs in.
 _DROPPED_VARIABLES = ("ANTHROPIC_API_KEY", "CLAUDECODE", "CLAUDE_CODE_EXTRA_BODY")
+
+_LOOPBACK = ("127.0.0.1", "localhost")
 
 _COMMON_VARIABLES = {
     "CLAUDE_CODE_ENTRYPOINT": ENTRYPOINT,
@@ -146,6 +154,10 @@ class ClaudeCodeAdapter(AnthropicAdapter):
     # Claude Code chooses the betas of its request, and this one is not there.
     BINDS_THINKING_BLOCKS = False
 
+    def _settle_thinking(self, payload: dict[str, Any], model_name: str) -> str | None:
+        # Only the relay knows what is sent before a thinking block (``restored``).
+        return None
+
 
 class ClaudeCodeError(RuntimeError):
     """Claude Code could not make the request; the same call fails again."""
@@ -178,6 +190,24 @@ def claude_code_environment(environ: Mapping[str, str]) -> dict[str, str]:
         name: value for name, value in environ.items() if name not in _DROPPED_VARIABLES
     }
     return {**kept, **_COMMON_VARIABLES}
+
+
+def _reaching_loopback(environ: Mapping[str, str]) -> dict[str, str]:
+    """``NO_PROXY`` for the relay: a proxy would get the login and the conversation.
+
+    Programs differ in which spelling they read first, so both say the same.
+    """
+    names = ("NO_PROXY", "no_proxy")
+    given = [
+        host.strip()
+        for name in names
+        for host in environ.get(name, "").split(",")
+        if host.strip()
+    ]
+    if "*" in given:
+        # Some programs know it only when it stands alone.
+        return dict.fromkeys(names, "*")
+    return dict.fromkeys(names, ",".join(dict.fromkeys([*given, *_LOOPBACK])))
 
 
 def claude_code_arguments() -> tuple[str, ...]:
@@ -235,6 +265,7 @@ class ClaudeCodeClient:
 
     async def _start(self, call: _Call, folder: Path, base_url: str) -> _Worker:
         environ = claude_code_environment(self._environ)
+        environ |= _reaching_loopback(environ)
         environ |= {
             "ANTHROPIC_BASE_URL": base_url,
             # The request carries nothing but the conversation.
@@ -457,6 +488,8 @@ class _Call:
             for tool in tools
         ]
         self.messages = _merged([self._renamed(each) for each in body["messages"]])
+        # What the thinking of the answer is bound to, once the request is known.
+        self.prefix: str | None = None
         self.extra = self._extra([
             {**tool, "input_schema": _plain_schema(tool["input_schema"])}
             for tool in tools
@@ -513,6 +546,12 @@ class _Call:
         message = dict(message)
         if message["role"] == "assistant":
             message["model"] = self.body["model"]
+            message["content"] = [
+                {name: value for name, value in block.items() if name != PREFIX_KEY}
+                for block in message["content"]
+            ]
+        else:
+            message["content"] = [_no_command(block) for block in message["content"]]
         return {"type": message["role"], "message": message}
 
     def restored(self, sent: dict[str, Any]) -> dict[str, Any]:
@@ -531,23 +570,33 @@ class _Call:
                 f"Claude Code sent {users} user messages of {expected}. Its version "
                 "may be too new or too old for Vibe."
             )
-        # Only the text: Claude Code also puts its own effort level there.
-        notes = [
-            {"type": "text", "text": text}
+        # Only the text: Claude Code also puts its own effort level there. As one: it
+        # comes in one piece at first and in two later, and what stands before the
+        # thinking of a reply must not change.
+        notes = "\n\n".join(
+            text
             for message in theirs
             if message["role"] == "system" and (text := _text(message["content"]))
-        ]
+        )
         messages = [
             {**message, "content": [dict(block) for block in message["content"]]}
             for message in self.messages
         ]
-        # Claude Code marks two places in the system prompt, and four are allowed.
-        turns = [message for message in messages if message["role"] == "user"][-2:]
-        for message in turns:
-            message["content"][-1][_MARK] = dict(_CACHE_MARK)
         if notes:
-            messages.insert(1, {"role": "system", "content": notes})
-        return {**sent, "messages": messages}
+            note = {"type": "text", "text": notes}
+            messages.insert(1, {"role": "system", "content": [note]})
+        restored = {**sent, "messages": messages}
+        if binds_thinking_blocks(sent["model"]):
+            self.prefix = drop_stale_thinking(restored)
+        else:
+            for message in messages:
+                for block in message["content"]:
+                    block.pop(PREFIX_KEY, None)
+        # Claude Code marks two places in the system prompt, and four are allowed.
+        users = [each for each in restored["messages"] if each["role"] == "user"]
+        for message in users[-2:]:
+            message["content"][-1][_MARK] = dict(_CACHE_MARK)
+        return restored
 
 
 _MARK = "cache_control"
@@ -570,6 +619,17 @@ def _merged(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             message["content"].sort(key=lambda block: block["type"] != "tool_result")
         message["content"] = message["content"] or [_EMPTY]
     return merged
+
+
+def _no_command(block: dict[str, Any]) -> dict[str, Any]:
+    """The block without the slash that makes Claude Code run its text as a command.
+
+    The model gets the real text (``restored``). Only the slash changes: Claude Code
+    marks its requests by letters of the first message, and the mark must fit it.
+    """
+    if block["type"] != "text":
+        return block
+    return {**block, "text": re.sub(r"^(\s*)/", r"\1.", block["text"])}
 
 
 def _text(content: object) -> str:
@@ -756,7 +816,10 @@ def _plain_answer(status: int, body: bytes) -> bytes:
 
 
 class _Answer(httpx2.AsyncByteStream):
-    """The provider's stream, with the tools under the names Vibe gave them."""
+    """The provider's stream, with the tools under the names Vibe gave them.
+
+    Its thinking also says what it is bound to, for Vibe to keep.
+    """
 
     def __init__(self, call: _Call) -> None:
         self._call = call
@@ -787,9 +850,12 @@ class _Answer(httpx2.AsyncByteStream):
         except json.JSONDecodeError:
             return line
         block = event.get("content_block") or {}
-        if block.get("type") != "tool_use":
+        if block.get("type") == "tool_use":
+            block["name"] = self._call.own_name(block["name"])
+        elif block.get("type") in REASONING_BLOCK_TYPES and self._call.prefix:
+            block[PREFIX_KEY] = self._call.prefix
+        else:
             return line
-        block["name"] = self._call.own_name(block["name"])
         return b"data: " + json.dumps(event).encode()
 
 

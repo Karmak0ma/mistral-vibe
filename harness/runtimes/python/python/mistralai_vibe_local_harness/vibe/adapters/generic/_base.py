@@ -99,6 +99,9 @@ class PreparedRequest(NamedTuple):
     headers: dict[str, str]
     body: bytes
     base_url: str = ""
+    # What the thinking of the reply is bound to, for a provider that refuses it after
+    # another history and cannot be asked to drop it.
+    prefix: str | None = None
 
 
 class ParsedStreamChunk(NamedTuple):

@@ -159,9 +159,7 @@ class BedrockAnthropicAdapter(AnthropicAdapter):
         }
         if api_key:
             headers["x-api-key"] = api_key
-        return PreparedRequest(
-            self.endpoint, headers, prepared.body, base_url=bedrock_base_url(provider)
-        )
+        return prepared._replace(headers=headers, base_url=bedrock_base_url(provider))
 
     def sign(
         self,

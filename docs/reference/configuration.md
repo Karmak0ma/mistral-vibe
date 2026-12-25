@@ -9,7 +9,9 @@ The schema, orchestrator and adapter remain authoritative for implemented behavi
 
 The effective order is:
 
-1. `DefaultConfigLayer`, materialized from `VibeConfigSchema` defaults;
+1. `DefaultConfigLayer`, materialized from `VibeConfigSchema` defaults, and right
+   above it `AccountsLayer`, with the models of the provider accounts the user
+   signed in to ([providers](../providers.md));
 2. `ModelCatalogLayer`, materialized from the cached or fetched model catalog
    when `enable_model_catalog` is on (the default); it contributes models, which
    every layer above can override field by field, and the aliases a pin can

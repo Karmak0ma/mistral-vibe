@@ -34,14 +34,13 @@ from vibe.core.accounts import (
     read_accounts,
     save_account,
 )
+from vibe.core.accounts._tokens import Tokens
 from vibe.utils.http import build_ssl_context
 
 _CLIENT_ID = "Iv1.b507a08c87ecfe98"
 _API_VERSION = "2026-06-01"
 _GITHUB = "github.com"
 _INDIVIDUAL_BASE = copilot_default_base(None)
-# So that a long request does not start with a token that is about to end.
-_REFRESH_EARLY_S = 300
 _REFUSED_STATUSES = frozenset({401, 403, 404})
 
 SIGN_IN_AGAIN = "Your GitHub Copilot sign-in has ended. Run /login copilot again."
@@ -125,16 +124,7 @@ class SignIn:
 
 def access_token(*, refused: str | None = None) -> str:
     """A token that works now. ``refused`` is one Copilot did not take."""
-    account = _account()
-    if _is_good(account, refused):
-        return account["access"]
-    with accounts_locked():
-        # Another Vibe may have done it while this one waited.
-        account = _account()
-        if not _is_good(account, refused):
-            account |= _copilot_token(account)
-            save_account(COPILOT, account)
-        return account["access"]
+    return _TOKENS.working(refused)
 
 
 def _account() -> Account:
@@ -142,13 +132,6 @@ def _account() -> Account:
     if account is None or not {"access", "refresh"} <= account.keys():
         raise CopilotError(SIGN_IN_AGAIN)
     return account
-
-
-def _is_good(account: Account, refused: str | None) -> bool:
-    return (
-        account["access"] != refused
-        and time.time() < account.get("expires", 0) - _REFRESH_EARLY_S
-    )
 
 
 def _domain(address: str) -> str:
@@ -174,6 +157,9 @@ def _copilot_token(account: Account) -> dict[str, Any]:
     response.raise_for_status()
     answer = response.json()
     return {"access": answer["token"], "expires": answer["expires_at"]}
+
+
+_TOKENS = Tokens(COPILOT, _account, _copilot_token, early_s=300)
 
 
 def offered_models(account: Account, *, switch_on: bool) -> list[dict[str, Any]]:

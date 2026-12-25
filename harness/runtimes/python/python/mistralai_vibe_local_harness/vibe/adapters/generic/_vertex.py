@@ -100,6 +100,7 @@ class VertexAnthropicAdapter(AnthropicAdapter):
 
     endpoint: ClassVar[str] = ""
     BETA_FEATURES: ClassVar[str] = ""
+    BINDS_THINKING_BLOCKS: ClassVar[bool] = False
 
     def __init__(self) -> None:
         super().__init__()
@@ -158,6 +159,7 @@ class VertexAnthropicAdapter(AnthropicAdapter):
             payload["stream"] = True
 
         self._add_cache_control_to_last_user_message(converted_messages)
+        prefix = self._settle_thinking(payload, model_name)
 
         headers = {
             "Content-Type": "application/json",
@@ -171,7 +173,7 @@ class VertexAnthropicAdapter(AnthropicAdapter):
         base_url = build_vertex_base_url(region)
 
         body = json.dumps(payload).encode("utf-8")
-        return PreparedRequest(endpoint, headers, body, base_url=base_url)
+        return PreparedRequest(endpoint, headers, body, base_url, prefix)
 
 
 __all__ = [

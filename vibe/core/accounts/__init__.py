@@ -63,16 +63,35 @@ def read_accounts() -> dict[str, Account]:
     return {name: value for name, value in document.items() if isinstance(value, dict)}
 
 
+def _stored() -> dict[str, Any]:
+    """The file as it is, to write it again. Unlike ``read_accounts``, it does not take
+    a file it cannot read for an empty one: that would delete the other accounts.
+    """
+    try:
+        document = json.loads(_file().read_text(encoding="utf-8"))
+        if not isinstance(document, dict):
+            raise ValueError("not a JSON object")
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        raise AccountError(
+            f"Vibe could not read {_file()} and leaves it as it is, for it may hold "
+            "your other accounts. Repair the file, or move it away and sign in again."
+        ) from error
+    return document
+
+
 def save_account(name: str, account: Account) -> None:
     with accounts_locked():
-        _write({**read_accounts(), name: account})
+        _write({**_stored(), name: account})
 
 
 def add_models(name: str, seen: Account, offered: list[dict[str, Any]]) -> bool:
     """Add what the plan offers now to the account ``seen`` before asking it.
 
     Nothing is taken away: the user did not ask for this, and a session whose model is
-    gone cannot run. Only a sign-in makes the list anew. Returns whether it changed.
+    gone cannot run. Only a sign-in makes the list anew. Returns whether it is another
+    than ``seen`` has.
     """
     known = seen.get("models") or []
     names = {_plain(model["id"]) for model in offered}
@@ -83,6 +102,9 @@ def add_models(name: str, seen: Account, offered: list[dict[str, Any]]) -> bool:
         # The tokens may be newer by now, and after a sign-in or a sign-out in the
         # meantime the list is about an account that is gone.
         account = read_accounts().get(name)
+        if account is not None and account.get("models") == models:
+            # Another Vibe was faster. This one does not show them yet.
+            return True
         if account is None or (account.get("models") or []) != known:
             return False
         save_account(name, {**account, "models": models})
@@ -91,7 +113,7 @@ def add_models(name: str, seen: Account, offered: list[dict[str, Any]]) -> bool:
 
 def remove_account(name: str) -> bool:
     with accounts_locked():
-        accounts = read_accounts()
+        accounts = _stored()
         if accounts.pop(name, None) is None:
             return False
         _write(accounts)

@@ -1,19 +1,21 @@
 """A program that speaks Claude Code's protocol, for tests without Claude Code.
 
 It asks the provider twice, as Claude Code does after a tool call, adds to the
-conversation what Claude Code adds, and joins user messages in a row. ``STAND_IN_SAYS`` makes it end with that error, and
-``STAND_IN_OVERAGE`` report a charge beyond the plan.
+conversation what Claude Code adds, and joins user messages in a row. It runs a last
+message that is a command itself, and it uses a proxy. ``STAND_IN_SAYS`` makes it end
+with that error, ``STAND_IN_OVERAGE`` report a charge beyond the plan, and
+``STAND_IN_TODAY`` is the date it tells the model.
 """
 
 from __future__ import annotations
 
-import http.client
 import json
 import os
 from pathlib import Path
 import sys
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 
 def install_claude_code_stand_in(program: Path) -> None:
@@ -68,11 +70,16 @@ def _joined(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _ask(messages: list[dict[str, Any]]) -> None:
     messages = _joined(messages)
     messages[-1]["content"].append({"type": "text", "text": "a reminder"})
-    messages.append({
-        "role": "system",
-        "content": [{"type": "text", "text": "# Environment"}],
-        "output_config": {"effort": "medium"},
-    })
+    # One text in a new conversation; in a replay the date comes after the rest.
+    notes = ["# Environment", f"Today is {os.environ.get('STAND_IN_TODAY', 'Monday')}."]
+    if len(messages) == 1:
+        notes = ["\n\n".join(notes)]
+    messages[1:1] = [{"role": "system", "content": notes[0]}]
+    messages += [
+        {"role": "system", "content": [{"type": "text", "text": note}]}
+        for note in notes[1:]
+    ]
+    messages[1]["output_config"] = {"effort": "medium"}
     settings = json.loads(Path(_argument("--settings")).read_text())
     system = Path(_argument("--system-prompt-file")).read_text()
     body = {
@@ -86,14 +93,13 @@ def _ask(messages: list[dict[str, Any]]) -> None:
         "authorization": "Bearer own-login",
         "x-entry": os.environ["CLAUDE_CODE_ENTRYPOINT"],
     }
-    base = urlsplit(os.environ["ANTHROPIC_BASE_URL"])
-    assert base.hostname is not None
+    url = f"{os.environ['ANTHROPIC_BASE_URL']}/v1/messages?beta=true"
     for _ in range(2):
-        link = http.client.HTTPConnection(base.hostname, base.port)
-        link.request(
-            "POST", f"{base.path}/v1/messages?beta=true", json.dumps(body), headers
-        )
-        link.getresponse().read()
+        try:
+            with urlopen(Request(url, json.dumps(body).encode(), headers)) as answer:
+                answer.read()
+        except HTTPError as error:
+            error.read()
 
 
 def main() -> None:
@@ -119,6 +125,10 @@ def main() -> None:
         if frame.get("shouldQuery") is False:
             _say({"type": "result", "num_turns": 0, "is_error": False})
             continue
+        if any(each.get("text", "").startswith("/compact") for each in content):
+            said = "/compact isn't available in this environment."
+            _say({"type": "result", "num_turns": 0, "is_error": False, "result": said})
+            return
         _ask(messages)
         overage = bool(os.environ.get("STAND_IN_OVERAGE"))
         _say({

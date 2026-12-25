@@ -8,11 +8,14 @@ the token is made up and the provider is still the local one.
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from pydantic import JsonValue
@@ -40,9 +43,26 @@ from mistralai_vibe_local_harness.vibe._runtime_config import (
 from mistralai_vibe_local_harness.vibe.adapters.generic import (
     execute_generic_completion,
 )
+from mistralai_vibe_local_harness.vibe.adapters.generic._anthropic import (
+    AnthropicAdapter,
+    bound_to,
+)
+from mistralai_vibe_local_harness.vibe.adapters.generic._bedrock import (
+    BedrockAnthropicAdapter,
+)
 from mistralai_vibe_local_harness.vibe.adapters.generic._claude_code import (
     LOGIN_HINT,
     ClaudeCodeError,
+    _reaching_loopback,
+)
+from mistralai_vibe_local_harness.vibe.adapters.generic._model import (
+    LLMChunk,
+    LLMMessage,
+    Role,
+)
+from mistralai_vibe_local_harness.vibe.adapters.generic._provider import ProviderView
+from mistralai_vibe_local_harness.vibe.adapters.generic._vertex import (
+    VertexAnthropicAdapter,
 )
 from tests.stubs.claude_code_stand_in import install_claude_code_stand_in
 
@@ -101,6 +121,43 @@ class Provider:
         self.answers: list[tuple[int, bytes]] = [(200, ANSWER)]
         self.holds = False
         self.left = asyncio.Event()
+        self.signs = False
+
+    def signed(self, body: dict[str, Any]) -> tuple[int, bytes]:
+        """An answer with thinking bound to ``body``, or Anthropic's refusal.
+
+        https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
+        The signature says what came before the block: the content, and which other
+        thinking block. Each block after the first must follow the same one again.
+        """
+        before = [body["system"], body.get("tools")]
+        last: str | None = None
+        for message in body["messages"]:
+            for block in message["content"]:
+                if block["type"] != "thinking":
+                    before.append([message["role"], block])
+                    continue
+                assert block.keys() == {"type", "thinking", "signature"}
+                content, previous = block["signature"].split(":")
+                if content != _fingerprint(before) or last not in {None, previous}:
+                    return (
+                        400,
+                        b'{"error": {"message": "bound to a different conversation"}}',
+                    )
+                last = _fingerprint(block["signature"])
+        signature = f"{_fingerprint(before)}:{last or ''}"
+        thinking = {"type": "thinking", "thinking": "", "signature": ""}
+        return 200, events(
+            (
+                thinking,
+                [
+                    {"type": "thinking_delta", "thinking": "hm"},
+                    {"type": "signature_delta", "signature": signature},
+                ],
+            ),
+            ({"type": "text", "text": ""}, [{"type": "text_delta", "text": "Hello"}]),
+            stop="end_turn",
+        )
 
     async def handle(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -118,7 +175,12 @@ class Provider:
             self.left.set()
             writer.close()
             return
-        status, body = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if self.signs:
+            status, body = self.signed(self.bodies[-1])
+        else:
+            status, body = (
+                self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+            )
         kind = "text/event-stream" if status == 200 else "application/json"
         writer.write(
             f"HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\nretry-after: 0\r\n"
@@ -127,6 +189,16 @@ class Provider:
         )
         await writer.drain()
         writer.close()
+
+
+def _fingerprint(value: Any) -> str:
+    def plain(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: plain(v) for k, v in value.items() if k != "cache_control"}
+        return [plain(v) for v in value] if isinstance(value, list) else value
+
+    text = json.dumps(plain(value), sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 @asynccontextmanager
@@ -164,11 +236,18 @@ def text(value: str) -> list[Any]:
 
 @pytest.fixture
 def ask(tmp_path: Path) -> Callable[..., Any]:
-    async def run(served: Provider, environ: dict[str, str], messages: Any = None):
+    async def run(
+        served: Provider,
+        environ: dict[str, str],
+        messages: Any = None,
+        model: str = "claude-sonnet-5",
+        style: str = "claude-code",
+    ):
         config = LocalRuntimeAdapterConfig(
-            provider="claude-code",
+            provider=style,
             backend="generic",
-            api_style="claude-code",
+            api_style=style,
+            region="eu-west-3",
             base_url=served.url,
             workspace=SessionWorkspace(cwd=tmp_path),
             base_env=lambda: environ,
@@ -192,7 +271,7 @@ def ask(tmp_path: Path) -> Callable[..., Any]:
             ],
             config,
             ProviderCredentialSnapshot(token=None, headers={}, revision="none"),
-            LocalModelRoute(model="claude-sonnet-5", thinking="high"),
+            LocalModelRoute(model=model, thinking="high"),
         )
 
     return run
@@ -367,3 +446,238 @@ async def test_user_messages_in_a_row_are_sent_as_one(
         if "cache_control" in block
     ]
     assert marked == ["steer", "context"]
+
+
+@pytest.mark.asyncio
+async def test_a_message_that_is_a_command_of_claude_code_reaches_the_model(
+    environ: dict[str, str], ask: Callable[..., Any]
+) -> None:
+    system = RustSystemMessage(content=text("Be Vibe"))
+    async with provider() as served:
+        served.signs = True
+        first = [system, said("/compact the list")]
+        answer = await ask(served, environ, first, "claude-opus-5-6")
+        reply = RustAssistantMessage(content=answer.parts)
+        for last in ([said("/cost")], [*worked("toolu_1", "/x"), said("/compact")]):
+            await ask(served, environ, [*first, reply, *last], "claude-opus-5-6")
+
+    assert [shape(body["messages"][-1])[-1] for body in served.bodies[1:]] == [
+        "/cost",
+        "/compact",
+    ]
+    assert shape(served.bodies[0]["messages"][0]) == ["/compact the list"]
+    # Claude Code still counts it as the same conversation, so the thinking is valid.
+    assert served.bodies[1]["system"] == served.bodies[0]["system"]
+    assert "thinking" in shape(served.bodies[1]["messages"][2])
+
+
+@pytest.mark.asyncio
+async def test_a_proxy_never_sees_what_goes_to_the_relay(
+    environ: dict[str, str], ask: Callable[..., Any]
+) -> None:
+    async with provider() as served, provider() as proxy:
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+            environ[name] = proxy.url
+        environ.pop("no_proxy", None)
+        environ["NO_PROXY"] = "corp.example"
+        result = await ask(served, environ)
+
+    assert result.parts[0].text == "Hello"
+    assert (len(served.bodies), proxy.heads) == (1, [])
+
+
+def test_the_users_own_proxy_exceptions_stay() -> None:
+    loopback = "127.0.0.1,localhost"
+    for given, expected in (
+        ({}, loopback),
+        ({"no_proxy": "a.example, localhost"}, "a.example,localhost,127.0.0.1"),
+        ({"NO_PROXY": "a", "no_proxy": "b"}, f"a,b,{loopback}"),
+        ({"NO_PROXY": "*"}, "*"),
+    ):
+        assert _reaching_loopback(given) == {"NO_PROXY": expected, "no_proxy": expected}
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("style", ["claude-code", "bedrock-anthropic"])
+@pytest.mark.asyncio
+async def test_only_thinking_after_a_changed_history_is_left_out(
+    environ: dict[str, str], ask: Callable[..., Any], style: str
+) -> None:
+    history: list[Any] = [RustSystemMessage(content=text("Be Vibe")), said("one")]
+    kept: list[list[int]] = []
+
+    async def turn(served: Provider, messages: list[Any]) -> Any:
+        """The answer, as a saved session has it. Notes whose thinking was sent."""
+        result = await ask(served, environ, messages, "claude-opus-5-6", style)
+        replies = [
+            each
+            for each in served.bodies[-1]["messages"]
+            if each["role"] == "assistant"
+        ]
+        kept.append([
+            index for index, each in enumerate(replies) if "thinking" in shape(each)
+        ])
+        saved = RustAssistantMessage(content=result.parts).model_dump_json(
+            by_alias=True
+        )
+        return RustAssistantMessage.model_validate_json(saved)
+
+    async with provider() as served:
+        # Refuses a stale block with HTTP 400, which fails the call.
+        served.signs = True
+        for question in ("two", "three", "four"):
+            history += [await turn(served, history), said(question)]
+        # An extension replaces the second question, from now on.
+        edited = [*history[:3], said("2"), *history[4:]]
+        answer = await turn(served, edited)
+        edited += [answer, said("five")]
+        history += [answer, said("five")]
+        await turn(served, edited)
+        # Without the edit the older thinking is right again, and the newer one not.
+        await turn(served, history)
+
+    assert kept == [[], [0], [0, 1], [0], [0, 3], [0, 1, 2]]
+    assert "vibe_prefix" not in json.dumps(served.bodies)
+
+
+@pytest.mark.skipif(REAL, reason="only the stand-in can be told the date")
+@pytest.mark.asyncio
+async def test_thinking_is_left_out_when_claude_code_tells_another_date(
+    environ: dict[str, str], ask: Callable[..., Any]
+) -> None:
+    history = [RustSystemMessage(content=text("Be Vibe")), said("one")]
+    async with provider() as served:
+        served.signs = True
+        answer = await ask(served, environ, history, "claude-opus-5-6")
+        reply = RustAssistantMessage(content=answer.parts)
+        environ["STAND_IN_TODAY"] = "Tuesday"
+        await ask(served, environ, [*history, reply, said("two")], "claude-opus-5-6")
+
+    assert shape(served.bodies[1]["messages"][2]) == ["Hello"]
+
+
+@pytest.mark.asyncio
+async def test_thinking_without_a_digest_is_sent_as_before(
+    environ: dict[str, str], ask: Callable[..., Any]
+) -> None:
+    thinking: JsonValue = {"type": "thinking", "thinking": "hm", "signature": "c2ln"}
+    reasoning = RustReasoningPart(
+        content=[RustReasoningTextContent(text="hm")],
+        _meta={"vibe_reasoning_payloads": [thinking]},
+    )
+    reply = RustAssistantMessage(content=[reasoning, *text("Hello")])
+    async with provider() as served:
+        history = [said("one"), reply, said("two")]
+        await ask(served, environ, history, "claude-opus-5-6")
+
+    [sent] = [
+        each for each in served.bodies[0]["messages"] if each["role"] == "assistant"
+    ]
+    assert sent["content"][0] == thinking
+
+
+ASKED = [LLMMessage(role=Role.user, content="one")]
+ANSWERED = LLMMessage(role=Role.user, content="two")
+
+
+def reply(adapter: AnthropicAdapter, *blocks: dict[str, Any]) -> LLMMessage:
+    """What Vibe keeps of an answer to ``ASKED`` with ``blocks``."""
+    chunk = LLMChunk(message=LLMMessage(role=Role.assistant))
+    for index, block in enumerate(blocks):
+        for event in (
+            {"type": "content_block_start", "index": index, "content_block": block},
+            {"type": "content_block_stop", "index": index},
+        ):
+            chunk += adapter.parse_response(event)
+    said = "".join(block.get("text", "") for block in blocks)
+    message = chunk.message.model_copy(update={"content": said or None})
+    _, prefix = replayed(adapter, ASKED)
+    message = adapter.finish_message(message)
+    return message if prefix is None else bound_to(message, prefix)
+
+
+def replayed(
+    adapter: AnthropicAdapter, messages: list[LLMMessage]
+) -> tuple[list[dict[str, Any]], str | None]:
+    request = adapter.prepare_request(
+        model_name="claude-opus-5-6",
+        messages=messages,
+        temperature=1.0,
+        tools=None,
+        max_tokens=1000,
+        tool_choice=None,
+        enable_streaming=True,
+        provider=ProviderView(
+            name="p", api_base="", region="eu-west-3", project_id="project"
+        ),
+        thinking="high",
+    )
+    assert b"vibe_prefix" not in request.body
+    return json.loads(request.body)["messages"], request.prefix
+
+
+def thought(value: str, *, narrates: bool = False) -> dict[str, Any]:
+    header = b"\x42\x09narration" if narrates else b"\x42\x08thinking"
+    signature = base64.b64encode(header + value.encode()).decode()
+    return {"type": "thinking", "thinking": value, "signature": signature}
+
+
+def test_narration_that_was_edited_is_not_sent_from_the_thinking() -> None:
+    adapter = AnthropicAdapter()
+    hidden, narration = thought("hm"), thought("I look. ", narrates=True)
+    kept = reply(adapter, hidden, narration, {"type": "text", "text": "Done."})
+    assert kept.content == "I look. Done."
+
+    messages, _ = replayed(adapter, [*ASKED, kept, ANSWERED])
+    assert messages[1]["content"] == [
+        hidden,
+        narration,
+        {"type": "text", "text": "Done."},
+    ]
+
+    edited = kept.model_copy(update={"content": "pruned"})
+    messages, _ = replayed(adapter, [*ASKED, edited, ANSWERED])
+    assert messages[1]["content"] == [{"type": "text", "text": "pruned"}]
+
+    # Never shown as text, so nothing says that it was edited.
+    apart = kept.model_copy(
+        update={"content": "Done.", "reasoning_content": "hmI look. "}
+    )
+    messages, _ = replayed(adapter, [*ASKED, apart, ANSWERED])
+    assert messages[1]["content"][:2] == [hidden, narration]
+
+
+def test_narration_after_a_changed_history_is_sent_as_text() -> None:
+    adapter = BedrockAnthropicAdapter()
+    narration = thought("I look. ", narrates=True)
+    kept = reply(adapter, thought("hm"), narration, {"type": "text", "text": "Done."})
+
+    changed = LLMMessage(role=Role.user, content="1")
+    messages, _ = replayed(adapter, [changed, kept, ANSWERED])
+
+    assert [block.get("text") for block in messages[1]["content"]] == [
+        "I look. ",
+        "Done.",
+    ]
+
+
+def test_thinking_that_came_after_text_is_not_sent_before_it() -> None:
+    adapter = BedrockAnthropicAdapter()
+    first, second = thought("hm"), thought("so")
+    kept = reply(adapter, first, {"type": "text", "text": "Done."}, second)
+
+    messages, _ = replayed(adapter, [*ASKED, kept, ANSWERED])
+
+    assert messages[1]["content"] == [first, {"type": "text", "text": "Done."}]
+
+
+def test_vertex_leaves_stale_thinking_out_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    adapter = VertexAnthropicAdapter()
+    monkeypatch.setattr(adapter, "credentials", SimpleNamespace(access_token="token"))
+    kept = reply(adapter, thought("hm"), {"type": "text", "text": "Done."})
+
+    same, _ = replayed(adapter, [*ASKED, kept, ANSWERED])
+    changed, _ = replayed(adapter, [ANSWERED, kept, ANSWERED])
+
+    assert shape(same[1]) == ["thinking", "Done."]
+    assert shape(changed[1]) == ["Done."]

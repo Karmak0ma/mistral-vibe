@@ -33,6 +33,8 @@ async def refresh_models(environ: Mapping[str, str]) -> bool:
 async def _refresh(name: str, account: Account, environ: Mapping[str, str]) -> bool:
     try:
         offered = await _offered(name, environ)
+        if offered is None:
+            return False
         return await asyncio.to_thread(add_models, name, account, offered)
     except Exception as error:
         # The known models stay. A sign-in that has ended is reported when the user
@@ -41,7 +43,9 @@ async def _refresh(name: str, account: Account, environ: Mapping[str, str]) -> b
         return False
 
 
-async def _offered(name: str, environ: Mapping[str, str]) -> list[dict[str, Any]]:
+async def _offered(
+    name: str, environ: Mapping[str, str]
+) -> list[dict[str, Any]] | None:
     # Imported here: most sessions have none of these accounts.
     if name == CLAUDE_CODE:
         from vibe.core.accounts.claude_code import claude_code_account
@@ -50,7 +54,11 @@ async def _offered(name: str, environ: Mapping[str, str]) -> list[dict[str, Any]
     if name == CHATGPT:
         from vibe.core.accounts import chatgpt
 
-        token = await asyncio.to_thread(chatgpt.access_token)
+        # Not renewed here: Vibe may end before the answer is saved, and with it the
+        # sign-in. The next request to a model does it, and the next start asks then.
+        token = await asyncio.to_thread(chatgpt.fresh_token)
+        if token is None:
+            return None
         return await asyncio.to_thread(chatgpt.offered_models, token)
     from vibe.core.accounts import copilot
 

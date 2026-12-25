@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from copy import deepcopy
 import json
 from pathlib import Path
 import stat
@@ -15,16 +16,21 @@ from vibe.core.accounts import (
     CHATGPT,
     CLAUDE_CODE,
     COPILOT,
+    AccountError,
     account_configuration,
     add_models,
     chatgpt,
     copilot,
     read_accounts,
+    remove_account,
     save_account,
 )
 from vibe.core.accounts.chatgpt import REDIRECT_URI, ChatGPTError, SignIn, access_token
 from vibe.core.accounts.refresh import refresh_models
 from vibe.core.config import ModelConfig, ProviderConfig, VibeConfigSchema
+from vibe.core.config.layers import accounts as accounts_layer
+from vibe.core.config.layers.accounts import AccountsLayer
+from vibe.utils.session_environment import SessionEnvironment, using_session_environment
 
 
 @pytest.fixture(autouse=True)
@@ -300,3 +306,72 @@ def test_a_late_refresh_does_not_undo_a_sign_out_or_a_new_sign_in() -> None:
         "access": "new",
         "models": [{"id": "b"}, {"id": "a"}],
     }
+
+
+def test_two_vibes_that_find_the_same_new_models_both_show_them() -> None:
+    seen = {"models": [{"id": "a"}]}
+    save_account(CHATGPT, seen)
+
+    assert add_models(CHATGPT, seen, [{"id": "b"}])
+    assert add_models(CHATGPT, seen, [{"id": "b"}])
+
+    assert not add_models(CHATGPT, read_accounts()[CHATGPT], [{"id": "b"}])
+
+
+@pytest.mark.asyncio
+async def test_a_refresh_does_not_spend_a_chatgpt_refresh_token(
+    sent: list[dict[str, str]],
+) -> None:
+    account = {
+        "access": "access-0",
+        "refresh": "once",
+        "client": "issued",
+        "models": [{"id": "old", "name": "Old"}],
+    }
+    # It still works, but ends too soon for a request to a model.
+    save_account(CHATGPT, {**account, "expires": time.time() + 60})
+    assert not await refresh_models({})
+    assert read_accounts()[CHATGPT]["refresh"] == "once"
+
+    save_account(CHATGPT, {**account, "expires": time.time() + 3600})
+    assert await refresh_models({})
+    assert _ids(CHATGPT) == ["gpt-6.2-sol", "old"]
+    assert sent == []
+
+
+@pytest.mark.parametrize("content", [b'{"chatgpt": {"access": "a"},}', b"\xff", b"[]"])
+def test_a_file_that_cannot_be_read_is_never_written_over(
+    home: Path, content: bytes
+) -> None:
+    file = home / "accounts.json"
+    file.write_bytes(content)
+
+    # Sessions go on without the accounts.
+    assert read_accounts() == {}
+    with pytest.raises(AccountError, match="accounts.json"):
+        save_account(COPILOT, {"access": "new"})
+    with pytest.raises(AccountError, match="accounts.json"):
+        remove_account(CHATGPT)
+
+    assert file.read_bytes() == content
+
+
+@pytest.mark.asyncio
+async def test_a_reload_for_another_client_keeps_the_models_of_ones_own_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    # The suite hides the keys of whoever runs it from this layer.
+    monkeypatch.setattr(accounts_layer, "account_configuration", account_configuration)
+    mine = SessionEnvironment.from_client({"ANTHROPIC_API_KEY": "mine", "HOME": "/"})
+    with using_session_environment(mine):
+        # A session works on a copy of the layers it was opened with.
+        layer = deepcopy(AccountsLayer())
+        before = await layer.load()
+
+    with using_session_environment(SessionEnvironment.from_client({"HOME": "/"})):
+        after = await layer.load(force=True)
+        theirs = await AccountsLayer().load()
+
+    assert (after.model_extra or {})["models"] == (before.model_extra or {})["models"]
+    assert "models" not in (theirs.model_extra or {})

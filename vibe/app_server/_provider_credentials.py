@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from contextlib import AbstractContextManager, nullcontext, suppress
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import TYPE_CHECKING, Protocol
+
+import httpx2
 
 from mistralai_vibe_local_harness.vibe import (
     AwsCredentials,
@@ -111,6 +113,10 @@ CREDENTIAL_UNAVAILABLE_MESSAGE = (
 )
 
 
+class _SignInUnavailable(Exception):
+    """The token of a sign-in could not be renewed now, which may pass on its own."""
+
+
 class ProviderCredentialService:
     """Vibe's implementation of the Harness provider credential port.
 
@@ -162,6 +168,9 @@ class ProviderCredentialService:
         # Revisions refused right after a successful refresh: their rejection
         # asks to update Vibe or sign in again.
         self._refused_after_refresh: set[str] = set()
+        # Revisions refused while nobody could renew them. The next resolution tries
+        # again, rather than ask the user to sign in.
+        self._unrenewed: set[str] = set()
         self._lock = asyncio.Lock()
 
     @property
@@ -180,9 +189,10 @@ class ProviderCredentialService:
         try:
             with self._in_environment():
                 return await self._resolve()
-        except CredentialCommandUnavailable as exc:
-            # The helper failed or timed out, which may pass on its own. The
-            # Harness waits for it, then fails the turn as one worth retrying.
+        except (CredentialCommandUnavailable, _SignInUnavailable) as exc:
+            # The helper or the network failed or timed out, which may pass on its
+            # own. The Harness waits for it, then fails the turn as one worth
+            # retrying.
             return ProviderAuthRequired(
                 reason="unavailable", provider=self._provider_name(), message=str(exc)
             )
@@ -219,7 +229,13 @@ class ProviderCredentialService:
 
         async with self._lock:
             withheld = self._rejected.get(provider.name) == snapshot.revision
-        if not withheld:
+            unrenewed = withheld and snapshot.revision in self._unrenewed
+        if unrenewed:
+            token = await asyncio.to_thread(
+                _sign_in_token, provider, refused=snapshot.token
+            )
+            snapshot = _sign_in_snapshot(provider, token)
+        if unrenewed or not withheld:
             return snapshot
         # The provider refused exactly this material and nothing has changed
         # since. Re-sending it would only spend another turn, and some
@@ -374,14 +390,18 @@ class ProviderCredentialService:
         elif provider.uses_sign_in and isinstance(current, ProviderCredentialSnapshot):
             # A token can end before its time. A new one has another revision;
             # when none is given, the next resolution says to sign in again.
-            from vibe.core.accounts import AccountError
-
-            with suppress(AccountError):
-                await asyncio.to_thread(
-                    _sign_in(provider).access_token, refused=current.token
-                )
+            unrenewed = False
+            try:
+                await asyncio.to_thread(_sign_in_token, provider, refused=current.token)
+            except _SignInUnavailable:
+                unrenewed = True
+            except Exception as error:
+                # Rejection bookkeeping must not hide the original typed HTTP failure.
+                logger.info("Provider %s gave no new token: %s", provider.name, error)
             async with self._lock:
                 self._rejected[provider.name] = observed_revision
+                if unrenewed:
+                    self._unrenewed.add(observed_revision)
         elif provider.uses_credential_command:
             # The next resolution runs the command again. The revision is
             # withheld too, so a command that prints the refused credential
@@ -828,10 +848,7 @@ def _resolve_snapshot(  # noqa: PLR0911 - one return for each kind of credential
             provider, token, {"Authorization": f"Bearer {token}"}, api_key_source=None
         )
     if provider.uses_sign_in:
-        token = _sign_in(provider).access_token()
-        return _snapshot(
-            provider, token, _headers(provider, token), api_key_source=None
-        )
+        return _sign_in_snapshot(provider, _sign_in_token(provider))
     if provider.uses_credential_command:
         # The command replaces the key variable. A failed or timed-out run
         # becomes ``ProviderAuthRequired`` ``unavailable``, a command that
@@ -878,6 +895,23 @@ def _sign_in(provider: ProviderConfig) -> _SignIn:
     from vibe.core.accounts import chatgpt
 
     return chatgpt
+
+
+def _sign_in_token(provider: ProviderConfig, *, refused: str | None = None) -> str:
+    try:
+        return _sign_in(provider).access_token(refused=refused)
+    except (httpx2.HTTPError, TimeoutError) as error:
+        # The timeout is that of the lock: another Vibe is renewing the token.
+        raise _SignInUnavailable(
+            f"Your {provider.name} sign-in could not be renewed right now. Check your "
+            "network connection and try again."
+        ) from error
+
+
+def _sign_in_snapshot(
+    provider: ProviderConfig, token: str
+) -> ProviderCredentialSnapshot:
+    return _snapshot(provider, token, _headers(provider, token), api_key_source=None)
 
 
 def _headers(provider: ProviderConfig, token: str) -> Mapping[str, str]:
