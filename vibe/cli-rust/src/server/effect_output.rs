@@ -128,13 +128,16 @@ fn scratchpad_files(output: &Value) -> Vec<String> {
     lines(&clean_output(&names.join("\n")))
 }
 
+/// What a command without output shows.
+pub const NO_CONTENT: &str = "(no content)";
+
 /// An output with nothing to show keeps the body
 /// mountable through the `(no content)` fallback line.
 fn shell_lines(output: &Value) -> Vec<String> {
     let transcript = shell_transcript(output);
     let lines = lines(&clean_output(&transcript));
     if lines.is_empty() || lines.iter().all(String::is_empty) {
-        return vec!["(no content)".to_string()];
+        return vec![NO_CONTENT.to_string()];
     }
     lines
 }

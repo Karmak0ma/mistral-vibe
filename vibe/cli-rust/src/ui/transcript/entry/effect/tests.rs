@@ -25,6 +25,8 @@ fn rows(message: &str, suffix: &str, expanded: bool) -> Vec<String> {
         expanded,
         preview: 0,
         card: None,
+        shell_block: false,
+        span_ms: None,
     };
     let mut lines = LinkedLines::default();
     push_effect(&mut lines, &effect, view, None, 0, WIDTH, None);
@@ -93,6 +95,8 @@ fn running(message: &str, suffix: &str) -> LinkedLines {
         expanded: false,
         preview: 0,
         card: None,
+        shell_block: false,
+        span_ms: None,
     };
     let mut lines = LinkedLines::default();
     push_effect(&mut lines, &effect, view, None, 0, WIDTH, None);
@@ -184,6 +188,8 @@ fn preview(kind: &str, status: &str, printed: usize) -> Vec<String> {
         expanded: false,
         preview: 3,
         card: None,
+        shell_block: false,
+        span_ms: None,
     };
     let mut lines = LinkedLines::default();
     push_effect(&mut lines, &effect, view, None, 0, WIDTH, None);
@@ -238,6 +244,8 @@ fn card(status: &str, expanded: bool, extra: serde_json::Value) -> Vec<String> {
         expanded,
         preview: 0,
         card: Some(&card),
+        shell_block: false,
+        span_ms: None,
     };
     let mut lines = LinkedLines::default();
     push_effect(&mut lines, &effect, view, None, 0, 24, None);
@@ -280,4 +288,79 @@ fn a_background_covers_the_whole_width() {
     let rows = card("completed", false, json!({"background": "#202020"}));
     assert!(rows.iter().all(|row| row.chars().count() == 24), "{rows:?}");
     assert!(rows[1].starts_with("  left"), "{rows:?}");
+}
+
+fn shell(input: serde_json::Value, state: serde_json::Value, preview: usize) -> Vec<String> {
+    let effect: EffectEntry = serde_json::from_value(json!({
+        "detail": {"kind": "shell", "display": {"verb": "Running"}, "input": input},
+        "state": state
+    }))
+    .unwrap();
+    let view = EffectView {
+        index: 0,
+        rev: 0,
+        in_progress: !effect.is_terminal(),
+        local: false,
+        expanded: preview == 0,
+        preview,
+        card: None,
+        shell_block: true,
+        span_ms: Some(2_400),
+    };
+    let mut lines = LinkedLines::default();
+    push_effect(&mut lines, &effect, view, None, 0, WIDTH, None);
+    lines.lines().iter().map(ToString::to_string).collect()
+}
+
+fn printed(output: &str, success: bool) -> serde_json::Value {
+    json!({"status": "completed", "output": {"output": output}, "display": {"success": success}})
+}
+
+#[test]
+fn shell_block_caps_its_command_and_output_until_it_opens() {
+    let command = (1..=9).map(|n| format!("step {n}")).collect::<Vec<_>>();
+    let output = (1..=20).map(|n| format!("line {n}")).collect::<Vec<_>>();
+    let input = json!({"command": command.join("\n"), "description": "Run all steps"});
+    let state = printed(&output.join("\n"), false);
+    let closed = shell(input.clone(), state.clone(), 3);
+    assert_eq!(
+        closed,
+        [
+            "⏵ [bash] Run all steps",
+            "│ $ step 1",
+            "│   step 2",
+            "│   step 3 …",
+            "│ ✗ failed · 2s … 17 earlier lines",
+            "│ line 18",
+            "│ line 19",
+            "└ line 20",
+        ]
+    );
+    let open = shell(input, state, 0);
+    assert_eq!(open.len(), 1 + 9 + 1 + 20, "{open:?}");
+    assert!(!open.iter().any(|row| row.contains('…')), "{open:?}");
+}
+
+#[test]
+fn shell_block_without_purpose_or_output_stays_small() {
+    let input = json!({"command": "mkdir build"});
+    let done = shell(input.clone(), printed("", true), 3);
+    assert_eq!(done, ["⏵ [bash] mkdir build", "└ ✓ 2s (no content)"]);
+    let running = shell(input, json!({"status": "running"}), 3);
+    assert_eq!(running.len(), 1, "{running:?}");
+    assert!(running[0].ends_with("[bash] mkdir build"), "{running:?}");
+}
+
+#[test]
+fn shell_block_wraps_a_long_command_inside_its_width() {
+    for input in [
+        json!({"command": COMMAND}),
+        json!({"command": COMMAND, "description": "word ".repeat(30)}),
+    ] {
+        for preview in [0, 3] {
+            let rows = shell(input.clone(), printed(&"x".repeat(300), true), preview);
+            assert!(fits(&rows), "{rows:?}");
+            assert!(preview == 0 || rows.len() <= 4 + 1 + preview, "{rows:?}");
+        }
+    }
 }

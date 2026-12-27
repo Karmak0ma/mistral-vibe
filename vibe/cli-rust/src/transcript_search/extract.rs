@@ -5,7 +5,9 @@ mod card;
 use std::sync::Arc;
 
 use crate::extension_ui::Card;
-use crate::server::{AgentResultOutcome, CheckpointEntry, EffectEntry, HistoryEntry, NoticeEntry};
+use crate::server::{
+    AgentResultOutcome, CheckpointEntry, EffectEntry, HistoryEntry, NoticeEntry, SHELL_LABEL,
+};
 use crate::transcript::grouping;
 use crate::transcript::{split_loop_prompt, TranscriptEntry};
 use crate::ui::markdown;
@@ -93,6 +95,9 @@ fn effect_segments(effect: &EffectEntry, entry: &TranscriptEntry<'_>) -> Vec<Raw
         let result = || effect_body(effect, entry);
         return card::segments(card, effect.failed(), result);
     }
+    if entry.is_shell_block() {
+        return shell_segments(effect, entry);
+    }
     let (verb, msg, suffix) = effect.summary();
     let header = [verb, msg, suffix]
         .into_iter()
@@ -101,6 +106,19 @@ fn effect_segments(effect: &EffectEntry, entry: &TranscriptEntry<'_>) -> Vec<Raw
         .join(" ");
     let body = effect_body(effect, entry);
     vec![seg(header, false, false), seg(body, false, true)]
+}
+
+/// A shell block's parts in the order they are painted; a closed one may cut its command.
+fn shell_segments(effect: &EffectEntry, entry: &TranscriptEntry<'_>) -> Vec<RawSegment> {
+    let purpose = effect.shell_description().unwrap_or_default();
+    let title = format!("{SHELL_LABEL} {purpose}");
+    let (mark, outcome) = effect.shell_outcome(entry.span_ms).unwrap_or_default();
+    vec![
+        seg(title, false, false),
+        seg(effect.shell_command().to_owned(), false, true),
+        seg(format!("{mark} {outcome}"), false, false),
+        seg(effect_body(effect, entry), false, true),
+    ]
 }
 
 /// What a copy of a call with a card takes.

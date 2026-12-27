@@ -136,6 +136,8 @@ fn render_entry(
                     expanded: expansion.entry,
                     preview: expansion.preview,
                     card: entry.card,
+                    shell_block: entry.is_shell_block(),
+                    span_ms: entry.span_ms,
                 },
                 entry.attached_output,
                 pulse_frame,

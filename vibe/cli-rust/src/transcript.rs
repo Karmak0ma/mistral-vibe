@@ -117,6 +117,8 @@ pub struct TranscriptEntry<'a> {
     pub entry: &'a HistoryEntry,
     /// What an extension shows for this call in place of its result.
     pub card: Option<&'a Card>,
+    /// From its creation to its last update, for a call the server names no duration of.
+    pub span_ms: Option<u64>,
     /// `Transcript::preview_rows`, which the entry's folds depend on.
     preview_rows: usize,
 }
@@ -134,6 +136,13 @@ impl TranscriptEntry<'_> {
             HistoryEntry::Effect(_) if !self.is_open(expanded) => self.preview_rows,
             _ => 0,
         }
+    }
+
+    /// Whether this is a shell call that shows as a block of its own: with previews on, and no card.
+    pub fn is_shell_block(&self) -> bool {
+        let shell =
+            matches!(self.entry, HistoryEntry::Effect(effect) if effect.kind() == Some("shell"));
+        shell && self.preview_rows > 0 && self.card.is_none()
     }
 }
 
@@ -637,6 +646,7 @@ impl Transcript {
             hook_lines: self.prompt_hook_lines(index),
             entry: &stored.typed,
             card: self.card(stored),
+            span_ms: grouping::span_ms(std::iter::once(stored)),
             preview_rows: self.preview_rows,
         }
     }

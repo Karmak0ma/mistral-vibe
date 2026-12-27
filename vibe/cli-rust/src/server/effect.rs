@@ -1,6 +1,10 @@
 //! Effect (tool call) wire types: the server's `PublicEffectEntry` and its results.
 
+mod shell;
+
 use std::sync::OnceLock;
+
+pub use shell::SHELL_LABEL;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -386,6 +390,8 @@ pub struct EffectState {
     /// The stream a running call appends its incremental output to.
     #[serde(default)]
     pub output_text: String,
+    #[serde(default)]
+    pub duration_ms: f64,
     #[serde(default)]
     pub error: Option<EffectError>,
     #[serde(default)]

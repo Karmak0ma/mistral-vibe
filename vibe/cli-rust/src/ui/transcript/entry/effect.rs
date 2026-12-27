@@ -1,6 +1,7 @@
 //! Effect (tool call) header and the dispatch into its result body.
 
 mod preview;
+mod shell;
 
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
@@ -30,6 +31,9 @@ pub(super) struct EffectView<'a> {
     pub preview: usize,
     /// What an extension shows in place of all this.
     pub card: Option<&'a Card>,
+    /// See [`crate::transcript::TranscriptEntry::is_shell_block`].
+    pub shell_block: bool,
+    pub span_ms: Option<u64>,
 }
 
 /// Rows a preview's header message wraps to at most: a heredoc command is as long as a result.
@@ -62,6 +66,8 @@ pub(super) fn push_effect(
         expanded,
         preview,
         card,
+        shell_block,
+        span_ms,
     } = view;
     let (verb, message, suffix) = effect.summary();
     // Built only when shown: a collapsed row must not format its whole result every frame.
@@ -127,6 +133,18 @@ pub(super) fn push_effect(
             result
         });
         card::push(lines, card, spans, result, width);
+        return;
+    }
+    if shell_block {
+        // The marker of a running call pulses, so only the rows below it are kept.
+        let rev = rev.wrapping_add((preview as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut call = cached(cache, (index, rev, width), || {
+            shell::rows(effect, &body(), span_ms, preview, width)
+        });
+        if let Some(title) = call.lines_mut().first_mut() {
+            title.spans[0] = spans.remove(0);
+        }
+        lines.append(call);
         return;
     }
     let summary = |color| {
