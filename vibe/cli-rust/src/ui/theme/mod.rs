@@ -17,9 +17,9 @@ pub use context::{context_buffer, context_palette, context_track};
 pub use fixed::{LOADING_GRADIENT, ORANGE};
 pub(crate) use markdown::md_emphasis;
 pub use markdown::{
-    code_plain, md_accent, md_code_inline, md_fence_border, md_heading, md_heading_sub, md_keyline,
-    md_link, md_list_marker, md_strong, md_table_header, md_widget_code_inline, md_widget_fence_bg,
-    md_widget_marker, md_widget_quote_bar,
+    code_plain, md_accent, md_code_inline, md_code_inline_style, md_fence_border, md_heading,
+    md_heading_sub, md_keyline, md_link, md_list_marker, md_quote, md_strong, md_table_header,
+    md_widget_code_inline, md_widget_fence_bg, md_widget_marker, md_widget_quote_bar,
 };
 pub use registry::{
     active, active_index, ansi_background, blocks, chip_background, own, resolve, selection_fg,
@@ -136,6 +136,10 @@ pub fn popup_border() -> Color {
 /// Border lines in `popup_border`, SGR-dimmed on ANSI themes to match the truecolor blend.
 pub fn border_style() -> Style {
     dim(popup_border())
+}
+/// The `>` of the input box and of the user's messages.
+pub fn prompt() -> Color {
+    own().screen.prompt.unwrap_or(ORANGE)
 }
 /// The lines of the input box.
 pub fn input_border_style() -> Style {

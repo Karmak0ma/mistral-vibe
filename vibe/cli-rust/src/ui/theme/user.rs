@@ -140,10 +140,10 @@ fn parse(name: &str, text: &str) -> Result<(UserTheme, Vec<String>), String> {
             }
         };
         for (color, item) in table.iter() {
-            if (key, color) == ("blocks", "thinking_italic") {
+            if Own::has_switch(key, color) {
                 match item.as_bool() {
-                    Some(italic) => own.thinking_italic = italic,
-                    None => wrong.push("`blocks.thinking_italic` must be true or false".to_owned()),
+                    Some(on) => own.switch(color, on),
+                    None => wrong.push(format!("`{key}.{color}` must be true or false")),
                 }
                 continue;
             }

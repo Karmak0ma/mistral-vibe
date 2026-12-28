@@ -94,6 +94,23 @@ pub fn md_code_inline() -> Color {
     }
 }
 
+/// Inline code in answers: bold, unless the user's theme says otherwise.
+pub fn md_code_inline_style() -> Style {
+    let style = Style::default().fg(md_code_inline());
+    match own().code_bold {
+        Some(false) => style,
+        _ => style.add_modifier(Modifier::BOLD),
+    }
+}
+
+/// Quoted text in answers.
+pub fn md_quote() -> Style {
+    match own().quote_italic {
+        true => muted_style().add_modifier(Modifier::ITALIC),
+        false => muted_style(),
+    }
+}
+
 /// Unstyled code (fences, diffs, file bodies, approvals) reads like body text.
 pub fn code_plain() -> Color {
     foreground()

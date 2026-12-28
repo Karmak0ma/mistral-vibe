@@ -218,10 +218,7 @@ impl Builder {
             Event::Code(t) => {
                 let style = match self.profile {
                     // Chat overrides `.code_inline` to $success + bold.
-                    Profile::Assistant => self
-                        .style()
-                        .fg(theme::md_code_inline())
-                        .add_modifier(Modifier::BOLD),
+                    Profile::Assistant => self.style().patch(theme::md_code_inline_style()),
                     // The widget default: no bold, warning-washed fg over a bg.
                     Profile::Widget => {
                         let (fg, bg) = theme::md_widget_code_inline();

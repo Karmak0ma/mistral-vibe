@@ -84,7 +84,7 @@ fn draw_box(app: &App, f: &mut Frame, area: Rect, title: Line<'static>) -> Optio
     let ignoring = crate::startup_input::ignores_input(app);
     let prompt_style = match ignoring {
         true => theme::muted_style().add_modifier(Modifier::BOLD),
-        false => theme::text(theme::ORANGE).add_modifier(Modifier::BOLD),
+        false => theme::text(theme::prompt()).add_modifier(Modifier::BOLD),
     };
     let input_style = if editable {
         theme::text(theme::foreground())
@@ -213,7 +213,7 @@ pub(crate) fn inline_rows(
 ) -> Vec<Line<'static>> {
     const MARKER: &str = "> ";
     let layout = ComposerLayout::new(text, MARKER, caret.unwrap_or(text.len()), width);
-    let prompt = theme::text(theme::ORANGE).add_modifier(Modifier::BOLD);
+    let prompt = theme::text(theme::prompt()).add_modifier(Modifier::BOLD);
     let input = theme::text(theme::foreground());
     let hint = text
         .is_empty()
