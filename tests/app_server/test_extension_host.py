@@ -68,6 +68,7 @@ from vibe.extensions import (
     Click,
     Command,
     CommandResult,
+    Completion,
     ContextEvent,
     Diff,
     EditMessages,
@@ -110,6 +111,7 @@ class _Control:
     usage = SessionUsage(0, 0, 0, 0, 0)
     todos = ()
     plan_limits = ()
+    models = ()
 
     def __init__(self, cwd: Path) -> None:
         self.cwd = cwd
@@ -121,6 +123,9 @@ class _Control:
         raise AssertionError("not expected here")
 
     def interrupt(self) -> None:
+        raise AssertionError("not expected here")
+
+    def complete(self, prompt: str, **options: object) -> Completion:
         raise AssertionError("not expected here")
 
 

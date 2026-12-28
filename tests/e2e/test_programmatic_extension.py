@@ -191,3 +191,94 @@ def test_an_extension_that_manages_the_context_holds_off_compaction(
         # matter here.
         assert purposes == ["agent"]
         assert "compaction summary" in done.stderr
+
+
+_ASKS = """
+import asyncio
+from vibe.extensions import ModelError, Tool
+
+def extension(vibe):
+    async def ask(call, session):
+        seen = []
+        reply = await session.complete(
+            "Is it right?", model="other", system="Be brief.", on_text=seen.append
+        )
+        try:
+            await session.complete("Hello?", model="gone")
+        except ModelError as error:
+            told = str(error)
+        models = sorted(model.alias for model in session.models)
+        return f"{reply.text}|{reply.output_tokens}|{seen[-1]}|{told}|{models}"
+
+    def ask_from_thread(call, session):
+        return "thread: " + session.complete("And this?", model="other").result().text
+
+    schema = {"type": "object", "properties": {}}
+    vibe.register_tool(Tool("ask", "Asks.", schema, ask))
+    vibe.register_tool(Tool("ask_from_thread", "Asks.", schema, ask_from_thread))
+"""
+
+
+def _two_models(
+    request_index: int, payload: ChatCompletionsRequestPayload
+) -> list[dict[str, object]]:
+    if payload.get("model") == "other-model":
+        return assistant_text_chunks("Looks right.")
+    results = sum(m.get("role") == "tool" for m in payload.get("messages", []))
+    if results < 2:
+        return single_tool_call_chunks(
+            call_id=f"call_{results}",
+            tool_name=("demo__ask", "demo__ask_from_thread")[results],
+            arguments={},
+        )
+    return assistant_text_chunks("All done.")
+
+
+@pytest.mark.parametrize("target", [False, True])
+@pytest.mark.parametrize("streaming_mock_server", [_two_models], indirect=True)
+def test_an_extension_asks_a_model_of_another_provider(
+    streaming_mock_server: StreamingMockServer, e2e_workdir: Path, target: bool
+) -> None:
+    """*Prepare*: A session on one provider, and a second provider with a model.
+    *Do*: Let two tools ask that model, one async and one on a thread.
+    *Assert*: It got the question alone, and the tools its answer.
+    """
+    vibe_home = Path(os.environ["VIBE_HOME"])
+    settings = ["experimental_target_runtime = true"] if target else []
+    write_e2e_config(vibe_home, streaming_mock_server.api_base, settings=settings)
+    with (vibe_home / "config.toml").open("a") as config:
+        config.write(
+            f"""
+[[providers]]
+name = "second"
+api_base = "{streaming_mock_server.api_base}"
+api_key_env_var = "MISTRAL_API_KEY"
+backend = "generic"
+
+[[models]]
+name = "other-model"
+provider = "second"
+alias = "other"
+"""
+        )
+    folder = vibe_home / "extensions"
+    folder.mkdir()
+    (folder / "demo.py").write_text(_ASKS)
+
+    done = run_vibe_headless(e2e_workdir, ["-p", "ask around", "--auto-approve"])
+
+    assert done.returncode == 0, done.stderr
+    asked = [
+        request
+        for request in streaming_mock_server.requests
+        if request.get("model") == "other-model"
+    ]
+    # The target runtime puts a heading of its own above it.
+    [system] = _texts(asked[0], "system")
+    assert system.endswith("Be brief.")
+    assert "Is it right?" in _texts(asked[0], "user")[0]
+    assert len(asked[0].get("messages", [])) == 2 and not asked[0].get("tools")
+    awaited, threaded = _texts(streaming_mock_server.requests[-1], "tool")
+    assert "Looks right.|4|Looks right.|there is no model 'gone'|" in awaited
+    assert "'mock-model'" in awaited and "'other'" in awaited
+    assert "thread: Looks right." in threaded

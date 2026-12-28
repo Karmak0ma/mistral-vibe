@@ -34,6 +34,10 @@ and the app server or the Runtime. Its contract is
   handler that fails is passed over, except a `tool_call` check, which refuses.
 - **The user keeps the last word.** An extension can send the model messages, but only
   so many since the user last wrote, and it wakes no session that the user stopped.
+- **Models are asked Vibe's way.** An extension asks a model through the utility
+  completion that Vibe's own side calls use, so it never sees a credential and every
+  provider works. The run's budget admits and charges it. It is not in the usage of the
+  session, which is what the conversation costs.
 - **Replaceable under open sessions.** `/reload` swaps the extensions. The Runtime
   keeps a session's hook bindings and tool routes from the moment it opens, so these
   are fixed: one binding for each event and one tool group. Each looks the extensions

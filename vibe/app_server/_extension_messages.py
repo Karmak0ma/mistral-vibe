@@ -1,5 +1,5 @@
 """What a Python extension does to a root session and knows of it: messages,
-interruptions, how each turn ended, the tokens and the plan.
+interruptions, questions to a model, how each turn ended, the tokens and the plan.
 
 ``vibe.extensions.SessionContext`` promises an extension that it can call these from
 any thread and that a message is delivered once. This module keeps both promises:
@@ -34,6 +34,12 @@ from pydantic import ValidationError
 from mistralai_vibe_local_harness.session_protocol import JsonObject
 from mistralai_vibe_local_harness.vibe._request_origin import FROM_SESSION_META_KEY
 from vibe.app_server._context_turn import ContextTurnStartParams
+from vibe.app_server._extension_completions import (
+    Question,
+    ask_model,
+    offered_models,
+    settle,
+)
 from vibe.app_server._harness_errors import harness_call
 from vibe.app_server._session_backend_port import SessionBackendError
 from vibe.app_server._session_follower import EndedTurn, SessionFollowerConsumer
@@ -66,8 +72,11 @@ from vibe.core.trusted_folders import (
     maybe_build_workspace_trust_prompt,
 )
 from vibe.extensions import (
+    Completion,
     FolderTrust,
+    Model,
     PlanLimit,
+    Reply,
     SessionUsage,
     Todo,
     TodoStatus,
@@ -80,6 +89,7 @@ if TYPE_CHECKING:
     from vibe.app_server._runtime import UnifiedSessionContext
     from vibe.app_server._session_backend_port import SessionBackendResult
     from vibe.app_server._session_commands import SessionCommands
+    from vibe.app_server._utility_call_context import UtilityCallContext
     from vibe.app_server._wake_entry import WakeEntry
     from vibe.app_server.protocol import (
         RuntimeSnapshot,
@@ -122,7 +132,7 @@ class ExtendedSession(Protocol):
     """All that extensions get of a root session. Its adapter has it."""
 
     _closed: bool
-    _subscription_tasks: set[asyncio.Task[None]]
+    _subscription_tasks: set[asyncio.Task[Any]]
 
     @property
     def session_id(self) -> str: ...
@@ -144,6 +154,7 @@ class ExtendedSession(Protocol):
     def _scheduled_loops_enabled(self) -> bool: ...
 
     def _cwd_path(self) -> Path: ...
+    def _utility_call_context(self) -> UtilityCallContext: ...
     def _active_selection_names(self) -> tuple[str | None, str | None]: ...
     def _publish_notice(self, message: str) -> None: ...
     async def _read_history_entries(self) -> list[PublicHistoryEntry]: ...
@@ -234,6 +245,24 @@ class ExtensionMessages(SessionFollowerConsumer):
             *(PlanLimit(w.name, w.usage_percentage, w.resets_at) for w in inner),
         )
 
+    @property
+    def models(self) -> Sequence[Model]:
+        return offered_models(self._adapter._context.config_orchestrator.config)
+
+    def complete(
+        self,
+        prompt: str,
+        *,
+        model: str,
+        system: str,
+        thinking: str | None,
+        on_text: Callable[[str], None] | None,
+    ) -> Completion:
+        question = Question(prompt, model, system, thinking, on_text)
+        answered: Future[Reply] = Future()
+        self._from_any_thread().call_soon_threadsafe(self._ask, question, answered)
+        return Completion(answered)
+
     def folder_trust(self, folder: Path) -> FolderTrust:
         # The session's own store: it also knows what was trusted for this session.
         store = self._adapter._context.harness_files.trust_store
@@ -308,6 +337,27 @@ class ExtensionMessages(SessionFollowerConsumer):
         if self._todos is None:
             found = (_todos(entry) for entry in reversed(entries))
             self._todos = next((todos for todos in found if todos is not None), ())
+
+    def _ask(self, question: Question, answered: Future[Reply]) -> None:
+        loop = asyncio.get_running_loop()
+        context = self._adapter._context
+        task = asyncio.create_task(
+            ask_model(
+                question,
+                self._adapter._utility_call_context(),
+                context.completion_budget.budget,
+            )
+        )
+        # As in ``_spawn``: the session's close cancels it.
+        self._adapter._subscription_tasks.add(task)
+        task.add_done_callback(self._adapter._subscription_tasks.discard)
+        task.add_done_callback(lambda ended: settle(answered, ended))
+
+        def taken_back(future: Future[Reply]) -> None:
+            if future.cancelled():
+                loop.call_soon_threadsafe(task.cancel)
+
+        answered.add_done_callback(taken_back)
 
     def _post(self, message: _Message) -> None:
         self._pending.append(message)

@@ -35,6 +35,7 @@ import threading
 from typing import Any, Literal, Protocol, overload
 
 from vibe.extensions._entry_log import Entry, EntryLog, Message
+from vibe.extensions._models import Completion, Model, ModelError, Reply
 from vibe.extensions._ui import (
     Card,
     CardRow,
@@ -272,6 +273,17 @@ class SessionControl(Protocol):
     def todos(self) -> Sequence[Todo]: ...
     @property
     def plan_limits(self) -> Sequence[PlanLimit]: ...
+    @property
+    def models(self) -> Sequence[Model]: ...
+    def complete(
+        self,
+        prompt: str,
+        *,
+        model: str,
+        system: str,
+        thinking: str | None,
+        on_text: Callable[[str], None] | None,
+    ) -> Completion: ...
     def folder_trust(self, folder: Path) -> FolderTrust: ...
     def send(self, text: str, *, wake: bool) -> Future[None]: ...
     def interrupt(self) -> None: ...
@@ -341,6 +353,36 @@ class SessionContext:
         then, and without such a plan or a Mistral model.
         """
         return self.control.plan_limits
+
+    @property
+    def models(self) -> Sequence[Model]:
+        """The models the user can pick, of every provider they have an account for."""
+        return self.control.models
+
+    def complete(
+        self,
+        prompt: str,
+        *,
+        model: str,
+        system: str = "",
+        thinking: str | None = None,
+        on_text: Callable[[str], None] | None = None,
+    ) -> Completion:
+        """Ask ``model``, the alias of one of ``models``, outside the conversation.
+
+        It gets ``system`` and ``prompt`` and nothing else: no history and no tools.
+        Returns at once. Can be called from any thread, until the session closes. The
+        provider of the model gets the text, and the user pays for it.
+
+        ``on_text`` gets the whole text written so far each time it grows, and from its
+        start again when Vibe had to ask anew. It runs on Vibe's event loop, so it must
+        not block.
+        """
+        if not prompt.strip():
+            raise ValueError("a question needs text")
+        return self.control.complete(
+            prompt, model=model, system=system, thinking=thinking, on_text=on_text
+        )
 
     def folder_trust(self, folder: Path) -> FolderTrust:
         """Whether the user lets ``folder`` configure Vibe.
@@ -498,6 +540,7 @@ __all__ = [
     "Click",
     "Command",
     "CommandResult",
+    "Completion",
     "ContextEvent",
     "Dialog",
     "Diff",
@@ -512,9 +555,12 @@ __all__ = [
     "Markdown",
     "Message",
     "Meter",
+    "Model",
+    "ModelError",
     "PlanLimit",
     "ReplaceArguments",
     "ReplaceText",
+    "Reply",
     "Resize",
     "Row",
     "Screen",

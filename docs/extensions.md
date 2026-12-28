@@ -196,6 +196,44 @@ The model reads the text as it is. Say in it where it comes from.
 `vibe.replaces_subagents = True` turns Vibe's own subagents off while the extension is
 loaded. It is for an extension that brings its own.
 
+## Asking a model
+
+`session.complete` asks a model outside the conversation, for a second opinion, a summary
+or a judgement. It can be any model of `session.models`, also one of another provider than
+the session's:
+
+```python
+async def review(call, session):
+    try:
+        reply = await session.complete(
+            call.arguments["plan"],
+            model="chatgpt/gpt-6.2-sol",
+            system="You review plans. Name the biggest risk.",
+            thinking="high",
+        )
+    except ModelError as error:
+        raise ToolError(str(error)) from error
+    return reply.text
+```
+
+- `await` it in an `async` function, and call `.result()` in a plain one.
+- `session.models` has those the user can pick in `/model`, each a `Model(alias, name,
+  provider, thinking_levels, thinking)`. `model` is the `alias` of one. Without `thinking`
+  it works with its own level.
+- The model gets `system` and the prompt and nothing else: no history and no tools. The
+  conversation does not change.
+- `Reply` has the `text`, which can be empty, `complete`, which is false when the text was
+  cut off, and `input_tokens`, `cached_input_tokens` and `output_tokens`.
+- `on_text` gets the text written so far each time it grows. It runs on the event loop.
+- `ModelError` says why there is no reply, for the user to read: a missing account, a spent
+  limit, a provider that refuses.
+- An `async` function that is cancelled takes its question back. A plain one has to call
+  `cancel()` on what `complete` returned. A command has 60 seconds, which a model that
+  thinks can need: let a tool ask, or a task.
+- **The user pays for it, and the provider of the model gets the text.** Say so when that is
+  another provider than the session's. It counts against the limits of a `vibe -p` run, but
+  is not in `session.usage`.
+
 ## The terminal: dialogs, status line, panels, screens and cards
 
 `session.ui` works from the same places as the parts above, also in Vibe's own subagents.
