@@ -42,6 +42,8 @@ background, as in all of Vibe's themes.
 makes thinking italic. `tool_title` is the color of what a call did (`Read`, `[bash]`), and
 `tool_detail` that of what follows it (`45 lines from app.py`).
 
+A tool call with a background has a blank row of it above its title and below its last line.
+
 The rows of a diff and a card of an extension with a background of its own keep theirs. Calls
 that are folded into one line, as without `transcript_preview_lines`, get no block until the
 line is opened.

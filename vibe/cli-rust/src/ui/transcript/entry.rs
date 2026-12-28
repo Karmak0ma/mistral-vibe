@@ -1,5 +1,6 @@
 //! Transcript entry formatting, kept separate from viewport and scroll layout.
 
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 mod agent_result;
@@ -21,7 +22,9 @@ mod user_text;
 mod view;
 
 use super::super::markdown::{self, LinkedLines};
-use super::super::theme;
+use super::super::{extension_ui, theme};
+use super::block;
+use crate::extension_ui::Card;
 use crate::transcript::TranscriptEntry;
 use agent_result::push_agent_result;
 use bordered::{inset_prefix, prefix_group_body, push_group_header, BORDER_WIDTH, INSET_WIDTH};
@@ -125,6 +128,10 @@ fn render_entry(
         }
         H::Effect(effect) => {
             push_group_gap(&mut content, entry.group.is_some());
+            let padded = block::padded(entry);
+            if padded {
+                push_padding(&mut content, entry.card, content_width);
+            }
             push_effect(
                 &mut content,
                 effect,
@@ -144,6 +151,9 @@ fn render_entry(
                 content_width,
                 cache,
             );
+            if padded {
+                push_padding(&mut content, entry.card, content_width);
+            }
         }
         H::Interrupt(marker) => push_interrupt(&mut content, marker.retryable),
         H::Callback(_) => {}
@@ -223,6 +233,16 @@ pub(super) fn chrome(entry: &TranscriptEntry<'_>, expanded: bool) -> (u16, u16) 
 fn push_group_gap(lines: &mut LinkedLines, grouped: bool) {
     if !grouped {
         lines.push_gap();
+    }
+}
+
+/// A blank row inside the block of a tool call, in the color of `card` when that has its own.
+fn push_padding(lines: &mut LinkedLines, card: Option<&Card>, width: u16) {
+    lines.push_gap();
+    let color = card.and_then(|card| extension_ui::color(&card.background));
+    if let (Some(color), Some(row)) = (color, lines.lines_mut().last_mut()) {
+        let fill = Style::default().bg(color);
+        *row = Line::from(Span::styled(" ".repeat(width.into()), fill));
     }
 }
 

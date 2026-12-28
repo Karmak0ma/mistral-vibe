@@ -19,6 +19,8 @@ pub(super) struct Block {
     color: Color,
     /// The entry's rows above the block.
     first: usize,
+    /// The row after its last one.
+    end: usize,
     /// The columns left of it, which hold the rail of a group.
     indent: u16,
     /// The rows of a diff, by row of the entry. They stay on the plain background, which the colors of
@@ -43,14 +45,17 @@ impl Block {
         let margin = (above..)
             .take_while(|row| gaps.binary_search(row).is_ok())
             .count();
-        // A prompt has two rows above it, and the lower one is its padding.
+        // A prompt and a tool call have two rows above them, and the lower one is their padding.
         let margin = match entry.entry {
-            HistoryEntry::Message(_) if margin > 1 => margin - 1,
+            HistoryEntry::Message(_) | HistoryEntry::Effect(_) if margin > 1 => margin - 1,
             _ => margin,
         };
+        // The row below the last step of a `Worked for` group is not of that step.
+        let closes = expansion.details.is_some_and(|step| step.last(entry.index));
         Some(Self {
             color,
             first: above + margin,
+            end: rendered.lines().len() - usize::from(closes),
             indent: if railed(expansion, entry) {
                 DETAILS_INDENT
             } else {
@@ -64,7 +69,7 @@ impl Block {
     pub(super) fn paint(&self, buffer: &mut Buffer, rect: Rect, offset: u16) {
         let indent = self.indent.min(rect.width);
         for (line, row) in rect.rows().zip(usize::from(offset)..) {
-            if row >= self.first && !self.diff.contains(&row) {
+            if (self.first..self.end).contains(&row) && !self.diff.contains(&row) {
                 let area = Rect {
                     x: line.x + indent,
                     width: line.width - indent,
@@ -74,6 +79,13 @@ impl Block {
             }
         }
     }
+}
+
+/// Whether a tool call has a blank row above and below it inside its block. The members of a group are packed.
+pub(super) fn padded(entry: &TranscriptEntry<'_>) -> bool {
+    entry.group.is_none()
+        && matches!(entry.entry, HistoryEntry::Effect(_))
+        && color(entry).is_some()
 }
 
 /// Put `color` behind the cells of `rect` that have no background of their own, as a changed diff row has.
