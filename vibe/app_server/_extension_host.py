@@ -69,6 +69,7 @@ from vibe.extensions import (
     ToolInvocation,
     TurnSettledEvent,
 )
+from vibe.extensions._entry_log import MessageNames
 from vibe.observability.logging import logger
 
 if TYPE_CHECKING:
@@ -112,6 +113,8 @@ class _Session:
     # Apart from ``running``: a reloaded extension goes on with the same log. A
     # session that is not saved has its entries nowhere else.
     entries: dict[str, EntryLog] = field(default_factory=dict)
+    # Of all these logs, so that a history is hashed once and not for each extension.
+    naming: MessageNames = field(default_factory=MessageNames)
     # Not the extensions' own state either: it outlives a reload of one of them.
     shared: dict[str, Any] = field(default_factory=dict)
 
@@ -507,7 +510,9 @@ class ExtensionHost:
         if entries is None:
             folder = unified_session_dir(facts.storage_root, session_id)
             path = folder / STATE_DIRNAME / f"{api.name}.jsonl"
-            entries = EntryLog(lambda: path if facts.persistent() else None)
+            entries = EntryLog(
+                lambda: path if facts.persistent() else None, session.naming
+            )
             session.entries[api.name] = entries
         notices: list[str] = []
         is_subagent = facts.root_session_id != session_id
