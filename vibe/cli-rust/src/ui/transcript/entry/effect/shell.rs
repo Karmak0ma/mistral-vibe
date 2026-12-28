@@ -87,6 +87,10 @@ pub(super) fn rows(
             hidden = skipped + cut;
         }
     }
+    if !output.is_empty() {
+        // Space between the command and what it printed.
+        below.push((Vec::new(), None));
+    }
     let outcome = outcome(effect.shell_outcome(span_ms), hidden, silent);
     if !outcome.is_empty() {
         below.push((outcome, None));

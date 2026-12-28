@@ -330,6 +330,7 @@ fn shell_block_caps_its_command_and_output_until_it_opens() {
             "│ $ step 1",
             "│   step 2",
             "│   step 3 …",
+            "│ ",
             "│ ✗ failed · 2s … 17 earlier lines",
             "│ line 18",
             "│ line 19",
@@ -337,7 +338,7 @@ fn shell_block_caps_its_command_and_output_until_it_opens() {
         ]
     );
     let open = shell(input, state, 0);
-    assert_eq!(open.len(), 1 + 9 + 1 + 20, "{open:?}");
+    assert_eq!(open.len(), 1 + 9 + 1 + 1 + 20, "{open:?}");
     assert!(!open.iter().any(|row| row.contains('…')), "{open:?}");
 }
 
@@ -360,7 +361,7 @@ fn shell_block_wraps_a_long_command_inside_its_width() {
         for preview in [0, 3] {
             let rows = shell(input.clone(), printed(&"x".repeat(300), true), preview);
             assert!(fits(&rows), "{rows:?}");
-            assert!(preview == 0 || rows.len() <= 4 + 1 + preview, "{rows:?}");
+            assert!(preview == 0 || rows.len() <= 4 + 2 + preview, "{rows:?}");
         }
     }
 }

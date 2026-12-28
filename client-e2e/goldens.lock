@@ -599,15 +599,15 @@ extensions/login_provider 05580a65df7b
 
 extensions/panel_needs_room f017ea2887ed
 
-extensions/preview_lines fdf213ec60ea
+extensions/preview_lines 3ddfa5e85cd4
 
 extensions/screen 5ef88b34dc37
 
-extensions/shell_block 7125ab4880a2
+extensions/shell_block 53ff7fe1b639
 
 extensions/status_and_panel cfc96a0a62ae
 
-extensions/theme_blocks a12cf89e7bc0
+extensions/theme_blocks f645134767a8
 
 external_editor/cancelled 5b4ca7a42ab3
 
