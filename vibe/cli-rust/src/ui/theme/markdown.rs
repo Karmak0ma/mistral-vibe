@@ -3,8 +3,8 @@
 use ratatui::style::{Color, Modifier, Style};
 
 use super::{
-    auto_contrast, background, blend, dim, error, foreground, is_ansi, is_dark, muted_style, text,
-    text_error, text_primary, text_secondary, text_success, text_warning, warning,
+    auto_contrast, background, blend, dim, error, foreground, is_ansi, is_dark, muted_style, own,
+    text, text_error, text_primary, text_secondary, text_success, text_warning, warning,
 };
 
 /// Headings and table headers: `$text-primary`, or magenta on ANSI themes.
@@ -27,6 +27,9 @@ pub fn md_heading_sub() -> Color {
 
 /// Bold emphasis: `$text-warning` (darkened on light themes), distinct from headings and code.
 pub fn md_strong() -> Color {
+    if let Some(color) = own().markdown.strong {
+        return color;
+    }
     match (is_ansi(), is_dark()) {
         (false, true) => text_warning(),
         (false, false) => blend(text_warning(), auto_contrast(), 0.25),
@@ -49,8 +52,12 @@ pub(crate) fn md_emphasis(style: Style) -> Style {
 
 /// Bold headings ranked by color: H1 underlined accent, H2 accent, H3 sub-accent, H4+ muted.
 pub fn md_heading(level: u8) -> Style {
+    let own = own().markdown.heading.map(text);
     let style = match level {
-        1 => text(md_accent()).add_modifier(Modifier::UNDERLINED),
+        1 => own
+            .unwrap_or_else(|| text(md_accent()))
+            .add_modifier(Modifier::UNDERLINED),
+        _ if own.is_some() => own.unwrap_or_default(),
         2 => text(md_accent()),
         3 => text(md_heading_sub()),
         _ => muted_style(),
@@ -60,11 +67,15 @@ pub fn md_heading(level: u8) -> Style {
 
 /// Table header cells.
 pub fn md_table_header() -> Style {
-    text(md_accent()).add_modifier(Modifier::BOLD)
+    let own = own().markdown.table_header;
+    text(own.unwrap_or_else(md_accent)).add_modifier(Modifier::BOLD)
 }
 
 /// List bullets and item numbers in assistant replies: tinted secondary, or cyan on ANSI themes.
 pub fn md_list_marker() -> Color {
+    if let Some(color) = own().markdown.list {
+        return color;
+    }
     if is_ansi() {
         return Color::Cyan;
     }
@@ -73,6 +84,9 @@ pub fn md_list_marker() -> Color {
 
 /// Inline code: `$text-success`, darkened on light themes; green on ANSI themes to stay distinct from bold.
 pub fn md_code_inline() -> Color {
+    if let Some(color) = own().markdown.code {
+        return color;
+    }
     match (is_ansi(), is_dark()) {
         (false, true) => text_success(),
         (false, false) => blend(text_success(), auto_contrast(), 0.2),
@@ -87,6 +101,9 @@ pub fn code_plain() -> Color {
 
 /// Link label: `$text-secondary`, or the terminal blue matching the theme's brightness.
 pub fn md_link() -> Color {
+    if let Some(color) = own().markdown.link {
+        return color;
+    }
     match (is_ansi(), is_dark()) {
         (false, _) => text_secondary(),
         (true, true) => Color::LightBlue,
@@ -104,6 +121,9 @@ pub fn md_keyline() -> Style {
 
 /// Fence box: `$foreground` 50% or bright black; selection finds it by color, so not `md_keyline`.
 pub fn md_fence_border() -> Color {
+    if let Some(color) = own().markdown.fence {
+        return color;
+    }
     if is_ansi() {
         return Color::DarkGray;
     }

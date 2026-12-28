@@ -3,7 +3,7 @@
 
 use ratatui::style::Color;
 use vibe_rs::theme_picker;
-use vibe_rs::ui::theme::{self, user};
+use vibe_rs::ui::theme::{self, own, user};
 
 #[test]
 fn a_theme_file_changes_a_built_in_theme() {
@@ -12,7 +12,7 @@ fn a_theme_file_changes_a_built_in_theme() {
         std::fs::write(home.path().join(format!("{name}.toml")), text).expect("write theme");
     };
     theme::prepare_active("dracula", "ansi-dark");
-    assert_eq!(theme::blocks(), user::Blocks::default());
+    assert_eq!(theme::blocks(), own::Blocks::default());
 
     write(
         "mine",
@@ -52,10 +52,36 @@ fn a_theme_file_changes_a_built_in_theme() {
         "it extends `auto` now"
     );
 
+    // Text has the exact color of the file, and without one what follows from the palette.
+    assert_eq!(theme::own().markdown, own::Markdown::default());
+    write(
+        "mine",
+        "extends = \"dracula\"\n[colors]\nmuted = \"#010101\"\n[markdown]\nheading = \"#020202\"\n\
+         [syntax]\nkeyword = \"#030303\"\n[blocks]\ntool_title = \"#040404\"\nthinking_italic = true\n",
+    );
+    assert_eq!(user::load(home.path()), Vec::<String>::new());
+    theme::set_active("mine");
+    let gray = |value| Color::Rgb(value, value, value);
+    assert_eq!(theme::muted(), gray(1));
+    for level in 1..=4 {
+        assert_eq!(theme::md_heading(level).fg, Some(gray(2)));
+    }
+    assert_eq!(theme::own().syntax.keyword, Some(gray(3)));
+    assert_eq!(theme::effect_verb(), gray(4));
+    assert!(theme::own().thinking_italic);
+    let link = theme::md_link();
+    theme::set_active("dracula");
+    assert_eq!(
+        theme::md_link(),
+        link,
+        "a color left out is the built-in one"
+    );
+    assert_eq!(theme::own(), own::Own::default());
+
     // One wrong setting costs only itself, and a file that is no theme costs no other.
     write(
         "mine",
-        "[colors]\nbackground = \"#000000\"\nprimary = \"red\"\n[blocks]\nusr = \"#ffffff\"\ntool = \"#ffffff\"\n",
+        "[colors]\nbackground = \"#000000\"\nprimary = \"red\"\n[blocks]\nusr = \"#ffffff\"\nthinking_italic = 1\ntool = \"#ffffff\"\n",
     );
     write("dracula", "");
     write("broken", "extends = ");
@@ -68,6 +94,7 @@ fn a_theme_file_changes_a_built_in_theme() {
         "`colors.background` needs `extends`",
         "`colors.primary` must be a color",
         "`blocks.usr` is not a color",
+        "`blocks.thinking_italic` must be true or false",
     ] {
         assert!(problems.contains(expected), "{expected}: {problems}");
     }

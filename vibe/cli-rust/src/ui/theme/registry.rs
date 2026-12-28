@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ratatui::style::Color;
 
-use super::user::{self, Blocks};
+use super::own::{Blocks, Own};
+use super::user;
 
 /// A theme's palette, pre-resolved to the exact RGB each cell is painted with.
 #[derive(Clone, Copy, PartialEq)]
@@ -99,10 +100,15 @@ pub fn active() -> &'static Theme {
     }
 }
 
+/// The colors only the active theme has, when it is one of the user's.
+pub fn own() -> Own {
+    let theme = active_index().checked_sub(ALL.len()).and_then(user::get);
+    theme.map_or_else(Own::default, |theme| theme.own)
+}
+
 /// The active theme's colors for the blocks of a conversation.
 pub fn blocks() -> Blocks {
-    let own = active_index().checked_sub(ALL.len()).and_then(user::get);
-    own.map_or_else(Blocks::default, |own| own.blocks)
+    own().blocks
 }
 
 /// `$ansi-background`: black for dark and ANSI white for light.

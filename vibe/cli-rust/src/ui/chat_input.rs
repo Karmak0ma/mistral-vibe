@@ -53,7 +53,7 @@ fn draw_box(app: &App, f: &mut Frame, area: Rect, title: Line<'static>) -> Optio
     // Queue selection locks the input read-only and hides the caret (ADR 0013),
     // but leaves the draft it holds styled like ordinary input.
     let selecting = app.queue.selected.is_some() && !app.queue.editing;
-    let border = theme::border_style();
+    let border = theme::input_border_style();
     // Like vim, Normal mode is unlabelled; Insert and Visual modes mirror the agent title's corner.
     let inserting = crate::vim::inserting(app);
     let vim_mode = match crate::vim::mode_label(app) {

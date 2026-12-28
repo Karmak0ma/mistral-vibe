@@ -162,10 +162,34 @@ pub(crate) fn plain() -> Style {
 }
 
 pub(crate) fn style(tok: Tok) -> Style {
+    if let Some(color) = own(tok) {
+        return fg(color);
+    }
     if theme::is_ansi() {
         ansi(tok)
     } else {
         truecolor(tok)
+    }
+}
+
+/// The color a user's theme gives the token.
+fn own(tok: Tok) -> Option<Color> {
+    let own = theme::own().syntax;
+    match tok {
+        Tok::Comment => own.comment,
+        Tok::Keyword | Tok::KeywordNamespace | Tok::OperatorWord => own.keyword,
+        Tok::KeywordConstant | Tok::NameConstant => own.constant,
+        Tok::Number => own.number,
+        Tok::Str | Tok::StrBacktick | Tok::StrDoc | Tok::StrDouble => own.string,
+        Tok::Name => None,
+        Tok::NameAttribute => own.attribute,
+        Tok::NameBuiltin => own.builtin,
+        Tok::NameClass => own.class,
+        Tok::NameDecorator => own.decorator,
+        Tok::NameFunction => own.function,
+        Tok::NameTag => own.tag,
+        Tok::NameVariable | Tok::NameBuiltinPseudo => own.variable,
+        Tok::Operator => own.operator,
     }
 }
 

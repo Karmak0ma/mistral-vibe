@@ -7,28 +7,14 @@ use ratatui::style::Color;
 use toml_edit::{DocumentMut, Item};
 
 use super::color_system::rgb_from_hex;
+use super::own::Own;
 use super::registry::{resolve_built_in, Theme, ALL, AUTO_NAME};
 use super::{blend, channels};
-
-/// The colors that tell the blocks of a conversation apart. `None` paints nothing, as in every
-/// built-in theme: those stay as upstream has them.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Blocks {
-    pub user: Option<Color>,
-    pub user_text: Option<Color>,
-    pub assistant: Option<Color>,
-    pub thinking: Option<Color>,
-    pub thinking_text: Option<Color>,
-    /// A tool call that ended well; the two below fall back to it.
-    pub tool: Option<Color>,
-    pub tool_running: Option<Color>,
-    pub tool_error: Option<Color>,
-}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct UserTheme {
     pub theme: Theme,
-    pub blocks: Blocks,
+    pub own: Own,
 }
 
 /// Every version read so far, which no reload takes away: an index stays the key of what was
@@ -135,27 +121,41 @@ fn parse(name: &str, text: &str) -> Result<(UserTheme, Vec<String>), String> {
         name: known_name(name),
         ..*base
     };
-    let mut blocks = Blocks::default();
+    let mut own = Own::default();
     let mut wrong = Vec::new();
     let mut named = Vec::new();
     for (key, item) in document.iter() {
         let table = match (key, item) {
             ("extends", _) => continue,
-            ("colors" | "blocks", Item::Table(table)) => table as &dyn toml_edit::TableLike,
-            ("colors" | "blocks", Item::Value(toml_edit::Value::InlineTable(table))) => table,
+            ("colors" | "blocks" | "markdown" | "syntax", Item::Table(table)) => {
+                table as &dyn toml_edit::TableLike
+            }
+            (
+                "colors" | "blocks" | "markdown" | "syntax",
+                Item::Value(toml_edit::Value::InlineTable(table)),
+            ) => table,
             _ => {
                 wrong.push(format!("`{key}` is not a setting of a theme"));
                 continue;
             }
         };
         for (color, item) in table.iter() {
+            if (key, color) == ("blocks", "thinking_italic") {
+                match item.as_bool() {
+                    Some(italic) => own.thinking_italic = italic,
+                    None => wrong.push("`blocks.thinking_italic` must be true or false".to_owned()),
+                }
+                continue;
+            }
             let Some(value) = item.as_str().and_then(rgb_from_hex) else {
                 wrong.push(format!("`{key}.{color}` must be a color like \"#1d2f3a\""));
                 continue;
             };
             let known = match key {
-                "colors" => set_color(&mut theme, color, value),
-                _ => set_block(&mut blocks, color, value),
+                "colors" => set_color(&mut theme, color, value) || own.screen.set(color, value),
+                "markdown" => own.markdown.set(color, value),
+                "syntax" => own.syntax.set(color, value),
+                _ => own.blocks.set(color, value),
             };
             match known {
                 true => named.push(color.to_owned()),
@@ -173,9 +173,10 @@ fn parse(name: &str, text: &str) -> Result<(UserTheme, Vec<String>), String> {
         ));
     }
     derive(&mut theme, &has);
+    let blocks = &mut own.blocks;
     blocks.tool_running = blocks.tool_running.or(blocks.tool);
     blocks.tool_error = blocks.tool_error.or(blocks.tool);
-    Ok((UserTheme { theme, blocks }, wrong))
+    Ok((UserTheme { theme, own }, wrong))
 }
 
 /// `name` for good, without another copy at each reload.
@@ -204,22 +205,6 @@ fn set_color(theme: &mut Theme, name: &str, color: Color) -> bool {
         _ => return false,
     };
     *field = color;
-    true
-}
-
-fn set_block(blocks: &mut Blocks, name: &str, color: Color) -> bool {
-    let field = match name {
-        "user" => &mut blocks.user,
-        "user_text" => &mut blocks.user_text,
-        "assistant" => &mut blocks.assistant,
-        "thinking" => &mut blocks.thinking,
-        "thinking_text" => &mut blocks.thinking_text,
-        "tool" => &mut blocks.tool,
-        "tool_running" => &mut blocks.tool_running,
-        "tool_error" => &mut blocks.tool_error,
-        _ => return false,
-    };
-    *field = Some(color);
     true
 }
 

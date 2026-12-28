@@ -1,5 +1,6 @@
 //! A reasoning trace: its `Thinking`/`Thought` row, folding its text.
 
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
 use super::bordered::{body_width, prefix, BORDER_WIDTH};
@@ -26,10 +27,14 @@ pub(super) fn push_reasoning(
     };
     let label = if in_progress { "Thinking" } else { "Thought" };
     let own = theme::blocks().thinking_text.map(theme::text);
-    let style = own.unwrap_or_else(theme::muted_style);
+    let mut style = own.unwrap_or_else(theme::muted_style);
+    let label_style = style;
+    if theme::own().thinking_italic {
+        style = style.add_modifier(Modifier::ITALIC);
+    }
     lines.push(Line::from(vec![
-        Span::styled(format!("{marker} "), style),
-        Span::styled(label, style),
+        Span::styled(format!("{marker} "), label_style),
+        Span::styled(label, label_style),
     ]));
     if !expanded {
         return;
@@ -42,7 +47,7 @@ pub(super) fn push_reasoning(
     let last = rows.len().saturating_sub(1);
     for (index, (row, gap)) in rows.into_iter().enumerate() {
         let row = Line::from(vec![
-            prefix(index == last, style),
+            prefix(index == last, label_style),
             Span::styled(row.to_string(), style),
         ]);
         lines.push_folded(row, Fold::hung(gap, BORDER_WIDTH));

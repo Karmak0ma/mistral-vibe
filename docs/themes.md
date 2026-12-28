@@ -38,18 +38,33 @@ background, as in all of Vibe's themes.
 | `tool_running` | A tool call that runs; without it `tool` |
 | `tool_error` | A tool call that failed; without it `tool` |
 
-`user_text` and `thinking_text` are the colors of the text itself.
+`user_text` and `thinking_text` are the colors of the text itself, and `thinking_italic = true`
+makes thinking italic. `tool_title` is the color of what a call did (`Read`, `[bash]`), and
+`tool_detail` that of what follows it (`45 lines from app.py`).
 
 The rows of a diff and a card of an extension with a background of its own keep theirs. Calls
 that are folded into one line, as without `transcript_preview_lines`, get no block until the
 line is opened.
 
+## `[markdown]` and `[syntax]`: answers and code
+
+Without these, the colors of answers and code follow from `[colors]`, mixed with white (black in
+a light theme). A color here shows exactly as it is written.
+
+- `[markdown]`: `heading`, `strong`, `code` (inline), `link`, `list` (bullets and numbers),
+  `table_header` and `fence` (the box around code).
+- `[syntax]`: `comment`, `keyword`, `function`, `class`, `builtin`, `string`, `number`,
+  `constant`, `variable`, `operator`, `decorator`, `tag` and `attribute`. A token with a color here
+  is neither bold nor italic.
+
 ## `[colors]`: the rest of the screen
 
 `background`, `foreground`, `primary`, `secondary`, `accent`, `success`, `warning`, `error`,
-`surface` (boxes), `border`, `selection` and `scrollbar`.
+`surface` (boxes), `border`, `selection`, `scrollbar`, `muted` (secondary text, such as the output
+of a command) and `input_border` (the lines of the input box, without it `border`).
 
-- After a change of `background`, `foreground` or `primary`, the last four follow from them
-  unless the file has them too. The background also decides whether the theme is a dark one.
+- After a change of `background`, `foreground` or `primary`, `surface`, `border`, `selection` and
+  `scrollbar` follow from them unless the file has them too. The background also decides whether
+  the theme is a dark one.
 - `auto`, `ansi-dark` and `ansi-light` use the colors and the background of your terminal. To
   set `background`, extend another theme.

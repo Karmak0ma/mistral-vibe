@@ -51,7 +51,7 @@ pub fn title(app: &App, width: u16) -> Title {
     let agent = agent.unwrap_or_default();
     let mode_width = agent.width() + policy_width;
     let mode_style = theme::text(safety_color(agents::indicator_safety(policy, bypass)));
-    let border = theme::border_style();
+    let border = theme::input_border_style();
     let model = app.session.startup_config.active_model.as_str();
     let (name, thinking) = model.find('[').map_or((model, ""), |at| model.split_at(at));
     let model_letter = letter(Chrome::Model);
@@ -128,7 +128,7 @@ pub fn stash_hint(app: &App) -> Line<'static> {
     let mut spans = vec![Span::raw(" ")];
     spans.extend(super::hint_line::spans(&[hint]));
     spans.push(Span::raw(" "));
-    spans.push(Span::styled("─", theme::border_style()));
+    spans.push(Span::styled("─", theme::input_border_style()));
     Line::from(spans).right_aligned()
 }
 
@@ -146,7 +146,7 @@ pub(crate) fn border_hint(hints: &[crate::hints::Hint]) -> Line<'static> {
     let mut spans = vec![Span::raw(" ")];
     spans.extend(super::hint_line::spans(hints));
     spans.push(Span::raw(" "));
-    spans.push(Span::styled("─", theme::border_style()));
+    spans.push(Span::styled("─", theme::input_border_style()));
     Line::from(spans).right_aligned()
 }
 
@@ -158,7 +158,7 @@ fn nav_hints(app: &App) -> Line<'static> {
     let mut spans = vec![Span::raw(" ")];
     spans.extend(super::hint_line::spans(&hints));
     spans.push(Span::raw(" "));
-    spans.push(Span::styled("─", theme::border_style()));
+    spans.push(Span::styled("─", theme::input_border_style()));
     Line::from(spans).right_aligned()
 }
 

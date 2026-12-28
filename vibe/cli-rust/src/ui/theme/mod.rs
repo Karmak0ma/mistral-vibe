@@ -8,6 +8,7 @@ pub mod fixed;
 mod markdown;
 pub mod oklab;
 pub mod on_bg;
+pub mod own;
 mod registry;
 pub(crate) mod syntax;
 pub mod user;
@@ -21,7 +22,7 @@ pub use markdown::{
     md_widget_marker, md_widget_quote_bar,
 };
 pub use registry::{
-    active, active_index, ansi_background, blocks, chip_background, resolve, selection_fg,
+    active, active_index, ansi_background, blocks, chip_background, own, resolve, selection_fg,
     selection_fg_of, set_active_index, ALL, AUTO_NAME,
 };
 
@@ -125,7 +126,8 @@ pub fn secondary() -> Color {
 }
 /// $text-muted — the muted blend for dim/secondary labels.
 pub fn muted() -> Color {
-    blend(background(), auto_contrast(), 0.6)
+    let own = own().screen.muted;
+    own.unwrap_or_else(|| blend(background(), auto_contrast(), 0.6))
 }
 /// $foreground-muted — the completion popup's border (60% foreground over bg).
 pub fn popup_border() -> Color {
@@ -134,6 +136,10 @@ pub fn popup_border() -> Color {
 /// Border lines in `popup_border`, SGR-dimmed on ANSI themes to match the truecolor blend.
 pub fn border_style() -> Style {
     dim(popup_border())
+}
+/// The lines of the input box.
+pub fn input_border_style() -> Style {
+    own().screen.input_border.map_or_else(border_style, text)
 }
 /// Text-selection highlight background (`$screen-selection-background`).
 pub fn selection_bg() -> Color {
@@ -165,12 +171,18 @@ pub fn merged() -> Color {
 // Completed-effect row: dim $primary verb and muted grey message. Dimmed is toward the background,
 // so on a block of another color it would only be hard to read, and the block sets the call apart.
 pub fn effect_verb() -> Color {
+    if let Some(color) = blocks().tool_title {
+        return color;
+    }
     if is_ansi() || blocks().tool.is_some() {
         return primary();
     }
     blend(background(), primary(), 0.55)
 }
 pub fn effect_message() -> Color {
+    if let Some(color) = blocks().tool_detail {
+        return color;
+    }
     let strength = if blocks().tool.is_some() { 0.8 } else { 0.55 };
     blend(background(), foreground(), strength)
 }
