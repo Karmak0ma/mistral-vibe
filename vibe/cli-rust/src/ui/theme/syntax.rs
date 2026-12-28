@@ -161,8 +161,8 @@ pub(crate) fn plain() -> Style {
     Style::default().fg(theme::code_plain())
 }
 
-pub(crate) fn style(tok: Tok) -> Style {
-    if let Some(color) = own(tok) {
+pub(crate) fn style(tok: Tok, text: &str) -> Style {
+    if let Some(color) = own(tok, text) {
         return fg(color);
     }
     if theme::is_ansi() {
@@ -173,7 +173,7 @@ pub(crate) fn style(tok: Tok) -> Style {
 }
 
 /// The color a user's theme gives the token.
-fn own(tok: Tok) -> Option<Color> {
+fn own(tok: Tok, text: &str) -> Option<Color> {
     let own = theme::own().syntax;
     match tok {
         Tok::Comment => own.comment,
@@ -189,6 +189,8 @@ fn own(tok: Tok) -> Option<Color> {
         Tok::NameFunction => own.function,
         Tok::NameTag => own.tag,
         Tok::NameVariable | Tok::NameBuiltinPseudo => own.variable,
+        // Grammars scope `or` and `not` like `||`; to a reader they are keywords.
+        Tok::Operator if text.chars().all(char::is_alphabetic) => own.keyword,
         Tok::Operator => own.operator,
     }
 }

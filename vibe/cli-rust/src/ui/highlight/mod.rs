@@ -183,7 +183,7 @@ fn push_span(spans: &mut Vec<Span<'static>>, text: &str, stack: &ScopeStack) {
         return;
     }
     let style = match palette::token(&stack.scopes, text) {
-        Some(tok) => palette::style(tok),
+        Some(tok) => palette::style(tok, text),
         None => palette::plain(),
     };
     spans.push(Span::styled(text.to_string(), style));

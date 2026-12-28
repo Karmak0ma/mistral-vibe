@@ -1,9 +1,14 @@
 //! The user's own themes: what a file sets, what follows from it, and what is wrong with it.
 //! One test, for the themes are of the whole process.
 
-use ratatui::style::Color;
+use ratatui::style::{Color, Modifier, Style};
 use vibe_rs::theme_picker;
+use vibe_rs::ui::highlight;
 use vibe_rs::ui::theme::{self, own, user};
+
+fn bold(style: Style) -> bool {
+    style.add_modifier.contains(Modifier::BOLD)
+}
 
 #[test]
 fn a_theme_file_changes_a_built_in_theme() {
@@ -56,7 +61,7 @@ fn a_theme_file_changes_a_built_in_theme() {
     assert_eq!(theme::own().markdown, own::Markdown::default());
     write(
         "mine",
-        "extends = \"dracula\"\n[colors]\nmuted = \"#010101\"\n[markdown]\nheading = \"#020202\"\n\
+        "extends = \"dracula\"\n[colors]\nmuted = \"#010101\"\nprompt = \"#050505\"\n[markdown]\nheading = \"#020202\"\ncode_bold = false\nquote_italic = true\n\
          [syntax]\nkeyword = \"#030303\"\n[blocks]\ntool_title = \"#040404\"\nthinking_italic = true\n",
     );
     assert_eq!(user::load(home.path()), Vec::<String>::new());
@@ -69,6 +74,12 @@ fn a_theme_file_changes_a_built_in_theme() {
     assert_eq!(theme::own().syntax.keyword, Some(gray(3)));
     assert_eq!(theme::effect_verb(), gray(4));
     assert!(theme::own().thinking_italic);
+    assert_eq!(theme::prompt(), gray(5));
+    assert!(!bold(theme::md_code_inline_style()));
+    assert!(theme::md_quote().add_modifier.contains(Modifier::ITALIC));
+    let code = highlight::block("a or b", "python").expect("highlighted");
+    let word = code[0].iter().find(|span| span.content == "or");
+    assert_eq!(word.and_then(|span| span.style.fg), Some(gray(3)));
     let link = theme::md_link();
     theme::set_active("dracula");
     assert_eq!(
@@ -77,6 +88,9 @@ fn a_theme_file_changes_a_built_in_theme() {
         "a color left out is the built-in one"
     );
     assert_eq!(theme::own(), own::Own::default());
+    assert_eq!(theme::prompt(), theme::ORANGE);
+    assert!(bold(theme::md_code_inline_style()));
+    assert_eq!(theme::md_quote(), theme::muted_style());
 
     // One wrong setting costs only itself, and a file that is no theme costs no other.
     write(

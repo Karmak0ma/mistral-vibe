@@ -52,16 +52,18 @@ Without these, the colors of answers and code follow from `[colors]`, mixed with
 a light theme). A color here shows exactly as it is written.
 
 - `[markdown]`: `heading`, `strong`, `code` (inline), `link`, `list` (bullets and numbers),
-  `table_header` and `fence` (the box around code).
+  `table_header` and `fence` (the box around code). `code_bold = false` takes the bold off inline
+  code, and `quote_italic = true` makes quotes italic.
 - `[syntax]`: `comment`, `keyword`, `function`, `class`, `builtin`, `string`, `number`,
   `constant`, `variable`, `operator`, `decorator`, `tag` and `attribute`. A token with a color here
-  is neither bold nor italic.
+  is neither bold nor italic, and an operator that is a word, like `or`, has the color of `keyword`.
 
 ## `[colors]`: the rest of the screen
 
 `background`, `foreground`, `primary`, `secondary`, `accent`, `success`, `warning`, `error`,
 `surface` (boxes), `border`, `selection`, `scrollbar`, `muted` (secondary text, such as the output
-of a command) and `input_border` (the lines of the input box, without it `border`).
+of a command), `input_border` (the lines of the input box, without it `border`) and `prompt` (the
+`>` in it and before your messages).
 
 - After a change of `background`, `foreground` or `primary`, `surface`, `border`, `selection` and
   `scrollbar` follow from them unless the file has them too. The background also decides whether

@@ -41,7 +41,7 @@ impl Builder {
                 self.quotes.push(self.quote_ids);
                 self.quote_ids += 1;
                 self.styles.push(match self.profile {
-                    Profile::Assistant => self.style().patch(theme::muted_style()),
+                    Profile::Assistant => self.style().patch(theme::md_quote()),
                     Profile::Widget => self.style(),
                 });
             }

@@ -48,6 +48,8 @@ colors! {
         muted,
         /// The lines above and below the input box.
         input_border,
+        /// The `>` of the input box and of your messages.
+        prompt,
     }
 }
 
@@ -90,5 +92,26 @@ pub struct Own {
     pub thinking_italic: bool,
     pub screen: Screen,
     pub markdown: Markdown,
+    /// `None` is bold.
+    pub code_bold: Option<bool>,
+    pub quote_italic: bool,
     pub syntax: Syntax,
+}
+
+impl Own {
+    /// Whether the setting is true or false, and not a color.
+    pub(super) fn has_switch(table: &str, name: &str) -> bool {
+        matches!(
+            (table, name),
+            ("blocks", "thinking_italic") | ("markdown", "code_bold" | "quote_italic")
+        )
+    }
+
+    pub(super) fn switch(&mut self, name: &str, on: bool) {
+        match name {
+            "thinking_italic" => self.thinking_italic = on,
+            "code_bold" => self.code_bold = Some(on),
+            _ => self.quote_italic = on,
+        }
+    }
 }

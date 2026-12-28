@@ -50,7 +50,7 @@ pub(in crate::ui::transcript) fn queue_header_line(
     let mut spans = vec![
         Span::styled(
             QUEUE_HEADER_MARKER,
-            theme::text(theme::ORANGE).add_modifier(emphasis),
+            theme::text(theme::prompt()).add_modifier(emphasis),
         ),
         Span::styled(
             label,
@@ -155,7 +155,7 @@ pub(super) fn prompt_styles(looped: bool, pending: bool, selected: bool) -> (Sty
     };
     let marker_color = match looped {
         true => theme::primary(),
-        false => theme::ORANGE,
+        false => theme::prompt(),
     };
     let color = theme::blocks().user_text.unwrap_or_else(theme::foreground);
     let content = match selected {
