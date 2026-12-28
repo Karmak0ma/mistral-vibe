@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from concurrent.futures import Future
+import json
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -91,8 +92,10 @@ from vibe.extensions import (
     ToolInvocation,
     ToolResultEvent,
     TurnSettledEvent,
+    _entry_log,
     bar,
 )
+from vibe.extensions._entry_log import MessageNames, message_names
 
 _MESSAGES = [
     {"index": 0, "role": "system", "text": "rules"},
@@ -873,6 +876,62 @@ async def test_entries_stay_when_another_extension_edits_the_request(
         [("the question", 2), ("the end", 3)],
         [],
     ]
+
+
+def _conversation(turns: int) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = [{"role": "system", "text": "Be brief."}]
+    for n in range(turns):
+        call = {"id": f"c{n}", "name": "bash", "arguments": {"command": f"ls {n}"}}
+        messages += [
+            {"role": "user", "text": f"question {n}"},
+            {"role": "assistant", "text": "", "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": f"c{n}", "name": "bash", "text": "ok"},
+        ]
+    return [{"index": n, **message} for n, message in enumerate(messages)]
+
+
+def test_remembered_names_are_the_ones_a_new_process_gives() -> None:
+    whole = _conversation(4)
+    other_prompt = [{**whole[0], "text": "Be long."}, *whole[1:]]
+    changed = [*whole[:5], {**whole[5], "text": "?"}, *whole[6:]]
+    no_prompt = [{**whole[0], "role": "user"}, *whole[1:]]
+    two_prompts = [whole[0], {**whole[1], "role": "system"}, *whole[2:]]
+    late_prompt = [*whole[:4], {**whole[4], "role": "system"}, *whole[5:]]
+    shown = [whole, whole[:5], whole, other_prompt, changed, whole[:7], [], no_prompt]
+    shown += [whole, two_prompts, whole, late_prompt, whole, _conversation(6)]
+    naming = MessageNames()
+
+    for messages in shown:
+        copy = json.loads(json.dumps(messages))
+        assert naming.of(copy) == message_names(messages)
+
+
+@pytest.mark.asyncio
+async def test_a_request_hashes_a_new_message_once_for_all_extensions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hashed: list[object] = []
+    name = _entry_log._name
+
+    def count(previous: str, message: _entry_log.Message) -> str:
+        hashed.append(message["text"])
+        return name(previous, message)
+
+    monkeypatch.setattr(_entry_log, "_name", count)
+    extensions = [ExtensionAPI(name, tmp_path) for name in ("one", "two", "three")]
+    host, _ = _served(tmp_path, *extensions)
+    projector = ContextProjector(host.projections)
+    messages = [
+        RustSystemMessage(content=_said("rules")),
+        RustUserMessage(content=_said("hello")),
+        RustAssistantMessage(content=_said("hi")),
+    ]
+
+    await projector.project(_request([]), list(messages))
+    messages.append(RustUserMessage(content=_said("more")))
+    await projector.project(_request([]), list(messages))
+
+    assert hashed == ["hello", "hi", "more"]
 
 
 @pytest.mark.asyncio

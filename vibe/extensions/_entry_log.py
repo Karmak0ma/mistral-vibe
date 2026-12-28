@@ -51,19 +51,51 @@ def message_names(messages: Sequence[Message]) -> list[str]:
     A system prompt at the start is named by its position: Vibe may change it
     between two requests, and that must not rename the whole conversation.
     """
-    names: list[str] = []
-    previous = ""
-    for position, message in enumerate(messages):
-        if message["role"] == "system" and not previous:
-            names.append(f"system-{position}")
-            continue
-        content = {key: value for key, value in message.items() if key != "index"}
-        text = previous + json.dumps(content, sort_keys=True, ensure_ascii=False)
-        # A lone surrogate is valid in a message and not in UTF-8.
-        raw = text.encode("utf-8", "surrogatepass")
-        previous = hashlib.sha256(raw).hexdigest()[:32]
-        names.append(previous)
-    return names
+    return MessageNames().of(messages)
+
+
+class MessageNames:
+    """Names messages, and remembers the last conversation it named.
+
+    A request repeats all of the one before it, so only its new messages have to
+    be hashed. A message counts as known when it equals the one at its place, and
+    the names are those that :func:`message_names` gives.
+
+    Equal is not quite the same: ``1 == True`` in Python. Only the arguments of a
+    call can differ in that way, and two calls also differ in their ID.
+    """
+
+    def __init__(self) -> None:
+        # One value, replaced as a whole: threads may share this object.
+        self._last: tuple[Sequence[Message], list[str]] = ((), [])
+
+    def of(self, messages: Sequence[Message]) -> list[str]:
+        known, known_names = self._last
+        names: list[str] = []
+        previous = ""
+        # Whether all messages so far have the names they had.
+        same = True
+        for position, message in enumerate(messages):
+            same = same and position < len(known)
+            if message["role"] == "system" and not previous:
+                same = same and known[position]["role"] == "system"
+                names.append(f"system-{position}")
+                continue
+            same = same and message == known[position]
+            previous = known_names[position] if same else _name(previous, message)
+            names.append(previous)
+        # The start of the known conversation leaves the rest of it known.
+        if not same:
+            self._last = (list(messages), names)
+        return list(names)
+
+
+def _name(previous: str, message: Message) -> str:
+    content = {key: value for key, value in message.items() if key != "index"}
+    text = previous + json.dumps(content, sort_keys=True, ensure_ascii=False)
+    # A lone surrogate is valid in a message and not in UTF-8.
+    raw = text.encode("utf-8", "surrogatepass")
+    return hashlib.sha256(raw).hexdigest()[:32]
 
 
 def _callers(messages: Sequence[Message]) -> dict[str, int]:
@@ -90,13 +122,19 @@ def append_private(path: Path, lines: str) -> None:
 class EntryLog:
     """The entries of one session, in a JSON Lines file that is only appended to."""
 
-    def __init__(self, path: Path | Callable[[], Path | None] | None) -> None:
+    def __init__(
+        self,
+        path: Path | Callable[[], Path | None] | None,
+        naming: MessageNames | None = None,
+    ) -> None:
         """Read ``path``; None keeps the entries in memory.
 
         Asked for at each write if it is a function: a new session has no folder
         until its first turn, and then the log is written from its beginning.
+        The logs of one session share ``naming``: they are shown the same history.
         """
         self._path: Callable[[], Path | None] = path if callable(path) else lambda: path
+        self._naming = naming or MessageNames()
         # Tools and commands of one session run at the same time.
         self._lock = threading.RLock()
         self._stored: list[dict[str, Any]] = []
@@ -173,7 +211,7 @@ class EntryLog:
         history: Sequence[Message],
         indexes: Sequence[int],
     ) -> None:
-        names = message_names(history)
+        names = self._naming.of(history)
         self._places = dict(zip(names, indexes, strict=True))
         self._callers = {
             call: indexes[index] for call, index in _callers(history).items()
@@ -184,11 +222,12 @@ class EntryLog:
         for index, message in enumerate(messages):
             pin = held.get(index, pin)
             self._pins.append(pin)
-            # One that an extension inserted is in no history. It is named only
-            # to be told from the others.
-            text = json.dumps([pin, index, message], sort_keys=True)
-            added = f"added-{hashlib.sha256(text.encode()).hexdigest()[:32]}"
-            self._names.append(held.get(index, added))
+            if (name := held.get(index)) is None:
+                # One that an extension inserted is in no history. It is named only
+                # to be told from the others.
+                text = json.dumps([pin, index, message], sort_keys=True)
+                name = f"added-{hashlib.sha256(text.encode()).hexdigest()[:32]}"
+            self._names.append(name)
 
     @property
     def names(self) -> Sequence[str]:
@@ -205,7 +244,7 @@ class EntryLog:
     def view(self, messages: Sequence[Message]) -> list[Entry]:
         """The entries that belong to ``messages``. Changes and stores nothing."""
         with self._lock:
-            places = {name: i for i, name in enumerate(message_names(messages))}
+            places = {name: i for i, name in enumerate(self._naming.of(messages))}
             return self._belonging(places, _callers(messages), set(), 0)
 
     def _belonging(
