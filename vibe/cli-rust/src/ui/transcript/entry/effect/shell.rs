@@ -26,7 +26,8 @@ pub(super) fn rows(
     width: u16,
 ) -> LinkedLines {
     let muted = theme::muted_style();
-    let accent = theme::text(theme::primary()).add_modifier(Modifier::BOLD);
+    let title = theme::blocks().tool_title.unwrap_or_else(theme::primary);
+    let accent = theme::text(title).add_modifier(Modifier::BOLD);
     let mut title = vec![
         Span::raw(" "),
         Span::raw(" "),
