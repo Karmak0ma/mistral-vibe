@@ -211,8 +211,8 @@ pub(crate) fn inline_rows(
     width: u16,
     placeholder: &'static str,
 ) -> Vec<Line<'static>> {
-    const MARKER: &str = "> ";
-    let layout = ComposerLayout::new(text, MARKER, caret.unwrap_or(text.len()), width);
+    let marker = theme::prompt_mark();
+    let layout = ComposerLayout::new(text, marker, caret.unwrap_or(text.len()), width);
     let prompt = theme::text(theme::prompt()).add_modifier(Modifier::BOLD);
     let input = theme::text(theme::foreground());
     let hint = text
@@ -222,7 +222,7 @@ pub(crate) fn inline_rows(
         .rows()
         .map(|row| {
             let gutter = match row.index {
-                0 => Span::styled(MARKER, prompt),
+                0 => Span::styled(marker, prompt),
                 _ => Span::raw("  "),
             };
             let styles = BodyStyles {

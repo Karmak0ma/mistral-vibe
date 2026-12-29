@@ -42,7 +42,7 @@ impl InputMode {
         match self {
             Self::Bash => "! ",
             Self::Slash => "/ ",
-            Self::Prompt => "> ",
+            Self::Prompt => crate::ui::theme::prompt_mark(),
         }
     }
 }

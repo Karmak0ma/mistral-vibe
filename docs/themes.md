@@ -67,6 +67,8 @@ a light theme). A color here shows exactly as it is written.
 of a command), `input_border` (the lines of the input box, without it `border`) and `prompt` (the
 `>` in it and before your messages).
 
+- `prompt_mark = false` leaves that `>` out. The input box still shows `!` and `/` when you type a
+  shell command or a slash command.
 - After a change of `background`, `foreground` or `primary`, `surface`, `border`, `selection` and
   `scrollbar` follow from them unless the file has them too. The background also decides whether
   the theme is a dark one.

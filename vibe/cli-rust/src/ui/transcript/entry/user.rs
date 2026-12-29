@@ -208,7 +208,7 @@ pub(super) fn push_user(
     }
     let marker = match steer {
         true => user_text::STEER_MARKER,
-        false => user_text::PROMPT_MARKER,
+        false => theme::prompt_mark(),
     };
     let styles = (prompt, content);
     let paste = Some((entry_id, pastes)).filter(|(id, _)| !id.is_empty());

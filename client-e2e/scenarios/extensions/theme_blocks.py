@@ -1,4 +1,4 @@
-"""A theme of the user gives prompts, thinking and tool calls backgrounds of their own, with a blank row above and below a call's text, and its prompts a block in place of the line below."""
+"""A theme of the user gives prompts, thinking and tool calls backgrounds of their own, with a blank row above and below a call's text, and its prompts a block in place of the line below and no `>`."""
 
 from __future__ import annotations
 
@@ -23,6 +23,9 @@ from scenarios.extensions._fixtures import card, extensions, line, updated, with
 
 _THEME = """
 extends = "textual-dark"
+
+[colors]
+prompt_mark = false
 
 [blocks]
 user = "#1f3a4d"
