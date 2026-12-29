@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Models of Anthropic and OpenAI with a Claude plan (through Claude Code), a ChatGPT plan, a GitHub Copilot plan or an API key: `/login` and `/logout` take a provider, and `/model` has the models of your accounts. New models of a plan are added at the next start. `docs/providers.md` has the details
 - `transcript_preview_lines = 8` shows every tool call with at most 8 lines of its result, live while it runs, and reasoning and the diffs of edits open, instead of folding them into one line. A click shows a whole result or folds what is open; `Ctrl+O` switches all results
 - With `transcript_preview_lines`, a shell command shows as a block with its parts apart: `[bash]` and what it is for, the highlighted command (at most 4 rows with the title), a blank row, whether it worked and how long it took, then the last lines of its output. A click shows all of it
-- Your own themes: `~/.vibe/themes/<name>.toml` changes the colors of a built-in theme, and can give your messages, the answers, thinking and tool calls (running, done, failed) backgrounds of their own, and set the exact colors of the parts of answers and of highlighted code. `docs/themes.md` lists the colors
+- Your own themes: `~/.vibe/themes/<name>.toml` changes the colors of a built-in theme, and can give your messages, the answers, thinking and tool calls (running, done, failed) backgrounds of their own, with a blank row above and below the text of a call, leave out the `>` before your messages and in the input box, and set the exact colors of the parts of answers and of highlighted code. `docs/themes.md` lists the colors
 
 ### Changed
 

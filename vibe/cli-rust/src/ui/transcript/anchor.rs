@@ -1,6 +1,6 @@
 //! Hold a toggled entry steady and reveal what its expansion uncovered.
 
-use super::sticky;
+use super::{block, sticky};
 use crate::transcript::Transcript;
 use crate::utils::scroll::{anchored_row, offset_at, reveal, ScrollAnchor};
 use crate::utils::transcript_cache::{LayoutEntry, TranscriptLayout};
@@ -26,6 +26,8 @@ pub(super) fn resolve(anchor: &ScrollAnchor, document: &Document<'_>) -> Option<
     let value = document.transcript.entry(anchor.index)?;
     // A loop prompt's title follows its two gap rows, or none when packed under another prompt.
     let loop_header = 2 * u16::from(!value.follows_user);
+    // A tool call's header follows the gap row, and the padding of its block when it has one.
+    let own_header = 1 + u16::from(block::padded(&value));
     let (fired_loop, group) = (value.fired_loop.is_some(), value.group);
     let key = anchor.key.as_deref();
     let details = key.and_then(|key| {
@@ -45,7 +47,7 @@ pub(super) fn resolve(anchor: &ScrollAnchor, document: &Document<'_>) -> Option<
         + match &group {
             _ if details.is_some() => 1,
             None if fired_loop => loop_header,
-            None => 1,
+            None => own_header,
             Some(group) if group.first && key.is_some_and(|key| key != group.key) => 2,
             Some(group) if group.first => 1,
             Some(_) => 0,

@@ -42,6 +42,8 @@ background, as in all of Vibe's themes.
 makes thinking italic. `tool_title` is the color of what a call did (`Read`, `[bash]`), and
 `tool_detail` that of what follows it (`45 lines from app.py`).
 
+A tool call with a background has a blank row of it above its title and below its last line.
+
 The rows of a diff and a card of an extension with a background of its own keep theirs. Calls
 that are folded into one line, as without `transcript_preview_lines`, get no block until the
 line is opened.
@@ -65,6 +67,8 @@ a light theme). A color here shows exactly as it is written.
 of a command), `input_border` (the lines of the input box, without it `border`) and `prompt` (the
 `>` in it and before your messages).
 
+- `prompt_mark = false` leaves that `>` out. The input box still shows `!` and `/` when you type a
+  shell command or a slash command.
 - After a change of `background`, `foreground` or `primary`, `surface`, `border`, `selection` and
   `scrollbar` follow from them unless the file has them too. The background also decides whether
   the theme is a dark one.

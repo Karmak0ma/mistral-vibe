@@ -91,6 +91,8 @@ pub struct Own {
     pub blocks: Blocks,
     pub thinking_italic: bool,
     pub screen: Screen,
+    /// Leaves out the `>` of the input box and of the user's messages.
+    pub no_prompt_mark: bool,
     pub markdown: Markdown,
     /// `None` is bold.
     pub code_bold: Option<bool>,
@@ -103,12 +105,15 @@ impl Own {
     pub(super) fn has_switch(table: &str, name: &str) -> bool {
         matches!(
             (table, name),
-            ("blocks", "thinking_italic") | ("markdown", "code_bold" | "quote_italic")
+            ("colors", "prompt_mark")
+                | ("blocks", "thinking_italic")
+                | ("markdown", "code_bold" | "quote_italic")
         )
     }
 
     pub(super) fn switch(&mut self, name: &str, on: bool) {
         match name {
+            "prompt_mark" => self.no_prompt_mark = !on,
             "thinking_italic" => self.thinking_italic = on,
             "code_bold" => self.code_bold = Some(on),
             _ => self.quote_italic = on,

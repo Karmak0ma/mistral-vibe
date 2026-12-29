@@ -13,8 +13,6 @@ use crate::server::MessageEntry;
 use crate::transcript::{paste_key, split_loop_prompt, FiredLoop};
 use crate::utils::text;
 
-/// The marker before a prompt's first row.
-pub(super) const PROMPT_MARKER: &str = "> ";
 /// The marker before a steer's first row: it continues the running turn.
 pub(super) const STEER_MARKER: &str = "↳ ";
 
@@ -139,7 +137,7 @@ pub(in crate::ui::transcript) fn sticky(
                 &mut lines,
                 message,
                 width,
-                (PROMPT_MARKER, styles),
+                (theme::prompt_mark(), styles),
                 false,
                 1,
                 None,

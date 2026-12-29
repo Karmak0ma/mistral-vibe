@@ -61,7 +61,7 @@ fn a_theme_file_changes_a_built_in_theme() {
     assert_eq!(theme::own().markdown, own::Markdown::default());
     write(
         "mine",
-        "extends = \"dracula\"\n[colors]\nmuted = \"#010101\"\nprompt = \"#050505\"\n[markdown]\nheading = \"#020202\"\ncode_bold = false\nquote_italic = true\n\
+        "extends = \"dracula\"\n[colors]\nmuted = \"#010101\"\nprompt = \"#050505\"\nprompt_mark = false\n[markdown]\nheading = \"#020202\"\ncode_bold = false\nquote_italic = true\n\
          [syntax]\nkeyword = \"#030303\"\n[blocks]\ntool_title = \"#040404\"\nthinking_italic = true\n",
     );
     assert_eq!(user::load(home.path()), Vec::<String>::new());
@@ -75,6 +75,7 @@ fn a_theme_file_changes_a_built_in_theme() {
     assert_eq!(theme::effect_verb(), gray(4));
     assert!(theme::own().thinking_italic);
     assert_eq!(theme::prompt(), gray(5));
+    assert_eq!(theme::prompt_mark(), "  ");
     assert!(!bold(theme::md_code_inline_style()));
     assert!(theme::md_quote().add_modifier.contains(Modifier::ITALIC));
     let code = highlight::block("a or b", "python").expect("highlighted");
@@ -82,6 +83,7 @@ fn a_theme_file_changes_a_built_in_theme() {
     assert_eq!(word.and_then(|span| span.style.fg), Some(gray(3)));
     let link = theme::md_link();
     theme::set_active("dracula");
+    assert_eq!(theme::prompt_mark(), "> ");
     assert_eq!(
         theme::md_link(),
         link,

@@ -141,6 +141,13 @@ pub fn border_style() -> Style {
 pub fn prompt() -> Color {
     own().screen.prompt.unwrap_or(ORANGE)
 }
+/// The `>` before the input box and the user's messages; blank, and as wide, when a theme leaves it out.
+pub fn prompt_mark() -> &'static str {
+    match own().no_prompt_mark {
+        true => "  ",
+        false => "> ",
+    }
+}
 /// The lines of the input box.
 pub fn input_border_style() -> Style {
     own().screen.input_border.map_or_else(border_style, text)
