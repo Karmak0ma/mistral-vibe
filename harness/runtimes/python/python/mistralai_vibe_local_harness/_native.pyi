@@ -9,6 +9,10 @@ def process_tools_timeout_advice(
 def process_tools_shell_guidance(
     *, background_processes: bool, command_environment: str
 ) -> str | None: ...
+def normalize_image(data: bytes, mime_type: str) -> tuple[bytes, str] | None: ...
+def shrink_image(
+    data: bytes, *, max_side: int, smallest: bool
+) -> tuple[bytes, str] | None: ...
 
 class HarnessSession:
     @staticmethod

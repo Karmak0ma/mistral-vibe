@@ -15,7 +15,7 @@ pub(crate) use agent_message::{
 pub(crate) use escape_xml::escape_xml;
 pub(crate) use json_len::json_len;
 #[cfg(feature = "python-binding")]
-pub(crate) use normalize_image::normalize_image_bytes;
+pub(crate) use normalize_image::{ImageEncoding, normalize_image_bytes, shrink_image_bytes};
 pub(crate) use normalize_image::{
     MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_SIDE_PX, NormalizedImage, normalize_image,
 };

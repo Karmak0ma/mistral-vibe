@@ -899,6 +899,7 @@ _KNOWN_LOCAL_FIELDS = frozenset({
     "timeout_s",
     "tool_modes",
     "tool_result_images",
+    "tool_images",
     "wake_idle_on_commands",
     "workspace",
 })

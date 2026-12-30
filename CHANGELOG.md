@@ -14,13 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `transcript_preview_lines = 8` shows every tool call with at most 8 lines of its result, live while it runs, and reasoning and the diffs of edits open, instead of folding them into one line. A click shows a whole result or folds what is open; `Ctrl+O` switches all results
 - With `transcript_preview_lines`, a shell command shows as a block with its parts apart: `[bash]` and what it is for, the highlighted command (at most 4 rows with the title), a blank row, whether it worked and how long it took, then the last lines of its output. A click shows all of it
 - Your own themes: `~/.vibe/themes/<name>.toml` changes the colors of a built-in theme, and can give your messages, the answers, thinking and tool calls (running, done, failed) backgrounds of their own, with a blank row above and below the text of a call, leave out the `>` before your messages and in the input box, and set the exact colors of the parts of answers and of highlighted code. `docs/themes.md` lists the colors
+- `tool_image_max_side` and `tool_image_format` set the size and the format of the images tools return, such as `read_file` on a screenshot
 
 ### Changed
 
+- A large PNG that a tool returns is saved and sent as a JPEG when that is smaller. `tool_image_format = "keep"` leaves it a PNG
 - The diff of an edit shows three unchanged lines around each change, marks the words that changed, numbers the new lines as they are after the edit, keeps the indentation of tabs, and has red and green backgrounds in the `auto` and `ansi` themes too
 
 ### Fixed
 
+- Reading several large images in one step no longer locks the session with "stored JSON document is at capacity: runtime-state.json": they are shrunk before the step is saved, not after it, and saved fewer times
 - An edit that failed shows its error when it is unfolded. It showed nothing
 - The result of a tool that answers with text shows as that text and not as the JSON around it
 

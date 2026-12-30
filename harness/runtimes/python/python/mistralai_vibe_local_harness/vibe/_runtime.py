@@ -242,6 +242,10 @@ from mistralai_vibe_local_harness.vibe._subagents._notifications import (
     ParentInputFullError,
 )
 from mistralai_vibe_local_harness.vibe._subagents._operations import has_unsettled_child
+from mistralai_vibe_local_harness.vibe._tool_images import (
+    ToolImageLimits,
+    with_shrunk_images,
+)
 
 if TYPE_CHECKING:
     from mistralai_vibe_local_harness.vibe._subagents._configuration import (
@@ -4754,6 +4758,13 @@ class DurableSessionRuntime:  # noqa: PLR0904 - implements the Runtime port surf
             raise
         except Exception as exc:
             event = _failed_action_event(action, exc)
+        # Before the result is saved, and Core copies it into the request of its Hook.
+        event = await with_shrunk_images(
+            event,
+            ToolImageLimits()
+            if self._process_config is None
+            else self._process_config.tool_images,
+        )
         failed = isinstance(
             event,
             RustCompletionFailedEvent

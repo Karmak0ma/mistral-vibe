@@ -3516,6 +3516,7 @@ class UnifiedSessionStore:  # noqa: PLR0904 - cohesive session store surface
         if core_action_ids is not None:
             runtime_state = _release_settled_actions(runtime_state, core_action_ids)
             runtime_state = _release_settled_callbacks(runtime_state)
+        runtime_state = _discard_recorded_hook_requests(runtime_state)
 
         generation_root = self.session_root / "generations"
         journal_root = self.session_root / "journal"
@@ -6665,6 +6666,40 @@ def _discard_provider_operation_results(runtime: RuntimeStateV3) -> RuntimeState
     ):
         return runtime
     return runtime.model_copy(update={"provider_operations": operations})
+
+
+def _discard_recorded_hook_requests(runtime: RuntimeStateV3) -> RuntimeStateV3:
+    """Name each post-tool Hook the ledger holds with ``keep`` in the pending transition.
+
+    Its request holds the whole tool result, images included, and the ledger has the
+    same request. Recovery reads the request of a ``keep`` from there, as it does for an
+    Action that Core itself names that way (``_start_transition_actions``).
+    """
+    pending = runtime.pending_transition
+    if pending is None or not isinstance(pending.next, RustActionsNextAction):
+        return runtime
+    recorded = {
+        action.action_id
+        for action in runtime.actions
+        if action.kind == "hook" and not action.request_pruned
+    }
+    directives = [
+        RustKeepActionDirective(action_id=directive.action.action_id)
+        if isinstance(directive, RustDispatchActionDirective)
+        and isinstance(directive.action, RustPostToolCallHookAction)
+        and directive.action.action_id in recorded
+        else directive
+        for directive in pending.next.directives
+    ]
+    if directives == pending.next.directives:
+        return runtime
+    return runtime.model_copy(
+        update={
+            "pending_transition": pending.model_copy(
+                update={"next": RustActionsNextAction(directives=directives)}
+            )
+        }
+    )
 
 
 def _discard_model_inputs(runtime: RuntimeStateV3) -> RuntimeStateV3:
