@@ -75,6 +75,8 @@ pub enum LoopExit {
         provider: String,
         env_key: Option<String>,
     },
+    /// The session failed and nobody is there to read why (`startup::unattended`).
+    Failed(String),
 }
 
 /// `EventLoop::run`'s result: either the run finished (exit sequence done)
@@ -93,6 +95,11 @@ pub enum RunOutcome {
         parts: Box<EventLoop>,
         provider: String,
         env_key: Option<String>,
+    },
+    /// The run must end with this error; the parts still own the terminal.
+    Failed {
+        parts: Box<EventLoop>,
+        message: String,
     },
 }
 
@@ -200,6 +207,12 @@ impl EventLoop {
                     parts: Box::new(self),
                     provider,
                     env_key,
+                };
+            }
+            Ok(LoopExit::Failed(message)) => {
+                return RunOutcome::Failed {
+                    parts: Box::new(self),
+                    message,
                 };
             }
             Err(error) => (Err(error), None),

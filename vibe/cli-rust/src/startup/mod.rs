@@ -7,6 +7,7 @@ mod initialize;
 mod launch;
 mod reads;
 mod trust;
+pub mod unattended;
 
 use std::sync::{Arc, OnceLock};
 

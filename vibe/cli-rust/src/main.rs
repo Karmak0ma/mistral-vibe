@@ -420,7 +420,9 @@ async fn run(
     // and hands the boot the ready channel's sender; a worktree run skips
     // the probe (its early arm never reads `keyed`, so the keyring read is
     // skipped).
-    let keyed = !worktree_run && vibe_rs::credentials::default_key_present();
+    // An unattended run has nobody for the wizard: the handshake reports a missing key.
+    let keyed = !worktree_run
+        && (vibe_rs::startup::unattended::enabled() || vibe_rs::credentials::default_key_present());
     // The draw-first overlap (ADR 0016), gated on the probe: a keyed normal
     // launch paints the unready frame before the child exists, and the
     // spawn, the boot, and the handshake converge behind it. A

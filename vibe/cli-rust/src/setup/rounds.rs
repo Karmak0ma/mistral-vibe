@@ -183,26 +183,39 @@ impl OnboardingGuard {
     }
 }
 
-/// The guard's exit: restore the terminal the loop still owns, print the
-/// error naming the provider and its env var, then take the failure exit.
-fn guard_exit(
+/// Restore the terminal the loop still owns, print the error, then take the failure exit.
+fn fail_exit(
     run: EventLoop,
-    provider: &str,
-    env_key: Option<String>,
+    message: &str,
     history_flush: &std::sync::Arc<Persister>,
     timings: &mut StartupRecorder,
 ) -> RoundsOutcome {
     drop(run.terminal_guard);
     crate::terminal::release(run.terminal);
-    let remedy = match env_key {
-        Some(key) => format!("Set the {key} environment variable, or run \"vibe --setup\"."),
-        None => "Run \"vibe --setup\" to configure it.".to_owned(),
-    };
-    crate::session_exit::print_error(&format!(
-        "Setup finished, but the API key for provider \"{provider}\" is still missing. {remedy}"
-    ));
+    crate::session_exit::print_error(message);
     super::exit::exit_flushes(history_flush, timings);
     RoundsOutcome::ExitFailure
+}
+
+/// The error for a missing key the wizard did not fix, or must not ask an empty room for.
+fn missing_key(
+    guard: &mut OnboardingGuard,
+    provider: &str,
+    env_key: Option<&str>,
+) -> Option<String> {
+    let what = if guard.repeats(provider) {
+        format!("Setup finished, but the API key for provider \"{provider}\" is still missing.")
+    } else if crate::startup::unattended::enabled() {
+        format!("The API key for provider \"{provider}\" is missing.")
+    } else {
+        return None;
+    };
+    Some(match env_key {
+        Some(key) => {
+            format!("{what} Set the {key} environment variable, or run \"vibe --setup\".")
+        }
+        None => format!("{what} Run \"vibe --setup\" to configure it."),
+    })
 }
 
 /// Flush and fold one round exit into the entrypoint's outcome.
@@ -233,9 +246,12 @@ pub async fn run_rounds(
     if let Some(startup) = replay {
         match run.replay_startup(startup, timings)? {
             Some(LoopExit::Quit(_)) => return Ok(RoundsOutcome::ExitSuccess),
+            Some(LoopExit::Failed(message)) => {
+                return Ok(fail_exit(run, &message, history_flush, timings))
+            }
             Some(LoopExit::NeedsOnboarding { provider, env_key }) => {
-                if guard.repeats(&provider) {
-                    return Ok(guard_exit(run, &provider, env_key, history_flush, timings));
+                if let Some(message) = missing_key(&mut guard, &provider, env_key.as_deref()) {
+                    return Ok(fail_exit(run, &message, history_flush, timings));
                 }
                 match onboarding_round(run, Some(provider)).await? {
                     SetupRound::Loop(relaunch) => run = paint_relaunch(*relaunch, timings),
@@ -250,19 +266,16 @@ pub async fn run_rounds(
             RunOutcome::Finished { result, summary } => {
                 return Ok(RoundsOutcome::Finished { result, summary })
             }
+            RunOutcome::Failed { parts, message } => {
+                return Ok(fail_exit(*parts, &message, history_flush, timings))
+            }
             RunOutcome::NeedsOnboarding {
                 parts,
                 provider,
                 env_key,
             } => {
-                if guard.repeats(&provider) {
-                    return Ok(guard_exit(
-                        *parts,
-                        &provider,
-                        env_key,
-                        history_flush,
-                        timings,
-                    ));
+                if let Some(message) = missing_key(&mut guard, &provider, env_key.as_deref()) {
+                    return Ok(fail_exit(*parts, &message, history_flush, timings));
                 }
                 match onboarding_round(*parts, Some(provider)).await? {
                     SetupRound::Loop(relaunch) => run = paint_relaunch(*relaunch, timings),

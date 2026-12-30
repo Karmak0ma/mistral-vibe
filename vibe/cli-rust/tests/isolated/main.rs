@@ -119,6 +119,7 @@ mod tmux_keys_hint;
 mod tmux_mouse;
 mod tmux_mouse_hint;
 mod tts_trust;
+mod unattended_failure;
 mod update_cache;
 mod update_pypi_gateway;
 mod update_use_case;

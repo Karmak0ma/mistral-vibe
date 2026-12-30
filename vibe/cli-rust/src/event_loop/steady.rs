@@ -37,8 +37,14 @@ impl EventLoop {
         let mut state = LoopState::new();
         state.take_held(&mut self.held_input);
         let mut deferred_notification = None;
+        let unattended = crate::startup::unattended::enabled();
 
         loop {
+            if unattended {
+                if let Some(message) = crate::startup::unattended::failure(&self.app) {
+                    return Ok(LoopExit::Failed(message));
+                }
+            }
             if self.app.suspend_requested {
                 self.app.suspend_requested = false;
                 suspend_once(&mut self.app, &mut self.terminal, &mut self.terminal_guard)

@@ -166,6 +166,8 @@ return at once. In one of Vibe's own subagents `send` and `interrupt` raise
 An extension that starts another Vibe in a terminal nobody watches passes `--trust` when
 `folder_trust` says `trusted`, and sets `VIBE_NO_TRUST_PROMPT=1`. Vibe then does not ask
 about a folder that is not trusted; it leaves its configuration out, as `vibe -p` does.
+With `VIBE_EXIT_ON_FAILURE=1` it does not wait for a reader when the session cannot start,
+an API key is missing or its server ends: it prints the error and exits with code 1.
 
 A message joins the turn that runs, also one that is about to end: the model then goes
 on. When no turn runs it starts one. With `wake=False`, and always in `vibe -p`, it goes
