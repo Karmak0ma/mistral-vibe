@@ -22,6 +22,8 @@ class ProviderView:
     project_id: str = ""
     region: str = ""
     extra_headers: dict[str, str] = field(default_factory=dict)
+    # The session a request belongs to, for a provider that caches prompts by it.
+    session_id: str | None = None
 
 
 __all__ = ["ProviderView"]

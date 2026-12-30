@@ -15,6 +15,7 @@ from mistralai_vibe_local_harness.vibe.adapters.generic._openai_responses import
 )
 
 _REFUSED_FIELDS = ("max_output_tokens", "temperature", "top_p")
+_CACHE_KEY_MAX_LENGTH = 64
 
 
 class OpenAIChatGPTAdapter(OpenAIResponsesAdapter):
@@ -36,8 +37,14 @@ class OpenAIChatGPTAdapter(OpenAIResponsesAdapter):
         if "reasoning" in payload:
             # Without it the user sees nothing of the model's thinking.
             payload["reasoning"]["summary"] = "auto"
+        headers = dict(prepared.headers)
+        if session_id := request["provider"].session_id:
+            # As pi does. Without these OpenAI sends the requests of a session to
+            # different servers, and almost none finds the prompt in the cache.
+            payload["prompt_cache_key"] = session_id[:_CACHE_KEY_MAX_LENGTH]
+            headers |= {"session-id": session_id, "x-client-request-id": session_id}
         body = json.dumps(payload, ensure_ascii=False).encode()
-        return prepared._replace(body=body)
+        return prepared._replace(headers=headers, body=body)
 
 
 __all__ = ["OpenAIChatGPTAdapter"]

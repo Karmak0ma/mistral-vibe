@@ -274,7 +274,9 @@ async def execute_generic_completion(
     malformed: MalformedToolCalls | None = None,
 ) -> RustCompletionResult:
     route = route or config.active_model
-    provider = _provider_view(config)
+    provider = replace(
+        _provider_view(config), session_id=(metadata or {}).get("session_id")
+    )
     adapter = _get_adapter(provider.api_style)
     wire = generic_wire(provider.api_style)
     if PROCESS_CATALOGUE_CACHE.refuses_tool_message_images(
