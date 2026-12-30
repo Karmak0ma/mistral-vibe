@@ -2439,6 +2439,7 @@ class HarnessProcess:
             OversizedResultPolicy,
             SessionWorkspace,
             SharedCompletionBudget,
+            ToolImageLimits,
             compile_foreign_hooks,
             output_room,
             rust_model_facts,
@@ -3681,6 +3682,10 @@ class HarnessProcess:
                     reasoning_field_name=provider.reasoning_field_name,
                     emits_finish_reason=provider.emits_finish_reason,
                     tool_result_images=provider.sends_tool_result_images,
+                    tool_images=ToolImageLimits(
+                        max_side=config.tool_image_max_side,
+                        format=config.tool_image_format,
+                    ),
                     extra_headers=with_user_agent(
                         provider.resolved_headers(
                             credential_variables(credentials_for(provider.name))

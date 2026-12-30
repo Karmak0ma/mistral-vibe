@@ -48,7 +48,9 @@ pub(crate) use features::large_output::Policy as LargeOutputPolicy;
 pub(crate) use features::permissions::{PermissionPolicy, UnmatchedToolPattern};
 pub(crate) use features::usage::CommittedTokenUsage;
 #[cfg(feature = "python-binding")]
-pub(crate) use helpers::{NormalizedImage, normalize_image_bytes};
+pub(crate) use helpers::{
+    ImageEncoding, NormalizedImage, normalize_image_bytes, shrink_image_bytes,
+};
 // The result Core keeps for a tool call that no file holds. A Runtime that runs a tool call of
 // its own, outside the Turns, holds that call's result to the same limit.
 #[cfg(feature = "python-binding")]

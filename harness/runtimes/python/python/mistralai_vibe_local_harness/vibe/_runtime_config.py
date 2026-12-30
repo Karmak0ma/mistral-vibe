@@ -37,6 +37,7 @@ from mistralai_vibe_local_harness.vibe._sandbox import (
     sandbox_path,
 )
 from mistralai_vibe_local_harness.vibe._ssl import ClientCertificate
+from mistralai_vibe_local_harness.vibe._tool_images import ToolImageLimits
 from mistralai_vibe_local_harness.vibe._tool_policy import ToolPolicy
 from mistralai_vibe_local_harness.vibe.completion_profile import (
     FIRST_OUTPUT_WAIT_SECONDS,
@@ -508,6 +509,8 @@ class LocalRuntimeAdapterConfig:
     # Completions spec does not allow. Off, tool results carry `[Image]` in
     # place of each image; an endpoint that takes them sets it to True.
     tool_result_images: bool = False
+    # What the images of a tool result are shrunk to before the result is saved.
+    tool_images: ToolImageLimits = field(default_factory=ToolImageLimits)
     # Extra static headers merged into every provider request.
     extra_headers: dict[str, str] = field(default_factory=dict)
     affinity_id: AffinityIdSource | None = None
@@ -826,6 +829,7 @@ _LOCAL_RUNTIME_ADAPTER_BEHAVIOR_FIELDS = frozenset({
     "reasoning_field_name",
     "emits_finish_reason",
     "tool_result_images",
+    "tool_images",
     "extra_headers",
     "project_id",
     "region",

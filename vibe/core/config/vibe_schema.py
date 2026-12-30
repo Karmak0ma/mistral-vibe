@@ -9,7 +9,7 @@ from pathlib import Path
 import tomllib
 from types import MappingProxyType
 import typing
-from typing import Annotated, Any, ClassVar, Final, Self
+from typing import Annotated, Any, ClassVar, Final, Literal, Self
 
 from dotenv import dotenv_values
 from jsonpatch import JsonPatchException, apply_patch as apply_json_patch
@@ -1835,6 +1835,24 @@ class VibeConfigSchema(ConfigSchema):  # noqa: PLR0904 - the effective config re
             "Seconds of silence after the model starts answering before the "
             "response counts as stalled and is retried once. 0 allows the same "
             "silence as before the first output (api_timeout). Unified harness only."
+        ),
+    )
+    tool_image_max_side: Annotated[int, WithReplaceMerge()] = Field(
+        default=1540,
+        ge=64,
+        le=1540,
+        description=(
+            "Longest side, in pixels, of an image a tool returns, such as "
+            "read_file on a screenshot. A larger one is shrunk as soon as the tool "
+            "returns it. Unified harness only."
+        ),
+    )
+    tool_image_format: Annotated[Literal["auto", "keep"], WithReplaceMerge()] = Field(
+        default="auto",
+        description=(
+            'How a large image a tool returns is saved: "auto" takes the smaller '
+            'of PNG and JPEG, "keep" leaves a PNG a PNG, which is exact but '
+            "several times larger. Unified harness only."
         ),
     )
     agent_max_output_tokens: Annotated[int, WithReplaceMerge()] = Field(

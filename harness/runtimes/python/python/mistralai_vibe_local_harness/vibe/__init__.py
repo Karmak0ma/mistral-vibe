@@ -241,6 +241,7 @@ from mistralai_vibe_local_harness.vibe._system_instructions import (
     with_image_guidance,
     with_shell_guidance,
 )
+from mistralai_vibe_local_harness.vibe._tool_images import ToolImageLimits
 from mistralai_vibe_local_harness.vibe._tool_policy import (
     ToolPolicy,
     ToolPolicyAllow,
@@ -419,6 +420,7 @@ __all__ = [
     "SummaryCheckpointDetails",
     "SummaryScope",
     "ToolApprovalMode",
+    "ToolImageLimits",
     "ToolPolicy",
     "ToolPolicyAllow",
     "ToolPolicyAskUser",

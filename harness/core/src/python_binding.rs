@@ -334,7 +334,8 @@ pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
         provided_tool_hook_arguments_rejection,
         module
     )?)?;
-    module.add_function(wrap_pyfunction!(normalize_image, module)?)
+    module.add_function(wrap_pyfunction!(normalize_image, module)?)?;
+    module.add_function(wrap_pyfunction!(shrink_image, module)?)
 }
 
 /// The image `data` of media type `mime_type` within the limits Core keeps for
@@ -358,6 +359,32 @@ fn normalize_image<'py>(
             Some((PyBytes::new(py, &data), mime_type.to_owned()))
         }
         NormalizedImage::Omitted | NormalizedImage::Invalid => None,
+    }
+}
+
+/// The image `data` shrunk to `max_side` pixels on its longest side, as bytes and their
+/// media type, or `None` when it stays as it is: it is small enough, or history will hold
+/// a note in its place. With `smallest`, it is the smaller of PNG and JPEG. See
+/// `shrink_image_bytes` in Core.
+#[pyfunction]
+#[pyo3(signature = (data, *, max_side, smallest))]
+fn shrink_image<'py>(
+    py: Python<'py>,
+    data: Bound<'py, PyBytes>,
+    max_side: u32,
+    smallest: bool,
+) -> Option<(Bound<'py, PyBytes>, &'static str)> {
+    use crate::core::{ImageEncoding, NormalizedImage};
+
+    let bytes = data.as_bytes();
+    let encoding = if smallest {
+        ImageEncoding::Smallest
+    } else {
+        ImageEncoding::Keep
+    };
+    match py.detach(|| crate::core::shrink_image_bytes(bytes, max_side, encoding)) {
+        NormalizedImage::Replaced { data, mime_type } => Some((PyBytes::new(py, &data), mime_type)),
+        NormalizedImage::Unchanged | NormalizedImage::Omitted | NormalizedImage::Invalid => None,
     }
 }
 

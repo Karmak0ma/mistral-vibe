@@ -29,6 +29,20 @@ pub(crate) const MAX_IMAGE_BASE64_BYTES: usize = 5 * 1024 * 1024;
 /// shrinking a larger one would take more memory than a Session should.
 const MAX_DECODED_PIXELS: u64 = 64_000_000;
 
+/// The base64 data, in bytes, up to which `ImageEncoding::Smallest` leaves a PNG that
+/// fits the side limit as it is: below it, re-encoding saves too little to lose detail.
+const SMALL_IMAGE_BASE64_BYTES: usize = 1024 * 1024;
+
+/// How a shrunk image is encoded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImageEncoding {
+    /// A JPEG stays a JPEG, and any other image becomes a PNG while that fits.
+    Keep,
+    /// The smaller of PNG and JPEG, also for a large PNG that fits the side limit. An
+    /// image with transparent pixels stays a PNG while that fits: JPEG has none.
+    Smallest,
+}
+
 /// The JPEG qualities tried, in order.
 const JPEG_QUALITIES: [u8; 4] = [85, 70, 55, 40];
 
@@ -81,6 +95,19 @@ pub(crate) fn normalize_image(data: &str) -> NormalizedImage {
 /// them; bytes in such a format whose header, or whose pixels when shrunk,
 /// are corrupt or cut off are `Invalid`.
 pub(crate) fn normalize_image_bytes(bytes: &[u8]) -> NormalizedImage<Vec<u8>> {
+    shrink_image_bytes(bytes, MAX_IMAGE_SIDE_PX, ImageEncoding::Keep)
+}
+
+/// Normalizes the image `bytes` as `normalize_image_bytes` does, to at most `max_side`
+/// pixels on its longest side and never more than `MAX_IMAGE_SIDE_PX`, encoded as
+/// `encoding` says. A Runtime uses it on the images of a tool result before it saves
+/// the result, which happens several times before history holds the image.
+pub(crate) fn shrink_image_bytes(
+    bytes: &[u8],
+    max_side: u32,
+    encoding: ImageEncoding,
+) -> NormalizedImage<Vec<u8>> {
+    let max_side = max_side.clamp(1, MAX_IMAGE_SIDE_PX);
     let fits_bytes = fits_base64_limit(bytes.len());
     let reader = || ImageReader::new(Cursor::new(bytes)).with_guessed_format();
     let Ok(guessed) = reader() else {
@@ -99,10 +126,16 @@ pub(crate) fn normalize_image_bytes(bytes: &[u8]) -> NormalizedImage<Vec<u8>> {
         // A format, feature or size the crate does not read, which a provider may.
         Err(_) => return unreadable(fits_bytes),
     };
-    let fits_side = width.max(height) <= MAX_IMAGE_SIDE_PX;
-    if fits_side && fits_bytes {
+    let fits_side = width.max(height) <= max_side;
+    let fits = fits_side && fits_bytes;
+    // Only a PNG: decoding keeps one frame, and a GIF or WebP image can have more.
+    let reencodes = encoding == ImageEncoding::Smallest
+        && base64::encoded_len(bytes.len(), true).is_none_or(|len| len > SMALL_IMAGE_BASE64_BYTES)
+        && image::guess_format(bytes).is_ok_and(|format| format == ImageFormat::Png);
+    if fits && !reencodes {
         return NormalizedImage::Unchanged;
     }
+    // Unreachable for an image that fits: its sides are too short.
     if u64::from(width) * u64::from(height) > MAX_DECODED_PIXELS {
         return NormalizedImage::Omitted;
     }
@@ -118,8 +151,26 @@ pub(crate) fn normalize_image_bytes(bytes: &[u8]) -> NormalizedImage<Vec<u8>> {
     let image = if fits_side {
         image
     } else {
-        image.resize(MAX_IMAGE_SIDE_PX, MAX_IMAGE_SIDE_PX, FilterType::Triangle)
+        image.resize(max_side, max_side, FilterType::Triangle)
     };
+    if encoding == ImageEncoding::Smallest && !was_jpeg && !has_transparency(&image) {
+        let png = encoded_png(&image);
+        let jpeg = encoded_jpeg(&image.to_rgb8(), JPEG_QUALITIES[0]);
+        let smallest = [(png, "image/png"), (jpeg, "image/jpeg")]
+            .into_iter()
+            .filter_map(|(data, mime_type)| data.map(|data| (data, mime_type)))
+            .min_by_key(|(data, _)| data.len());
+        if let Some((data, mime_type)) = smallest {
+            return if fits && data.len() >= bytes.len() {
+                NormalizedImage::Unchanged
+            } else {
+                NormalizedImage::Replaced { data, mime_type }
+            };
+        }
+    }
+    if fits {
+        return NormalizedImage::Unchanged;
+    }
     if !was_jpeg && let Some(data) = encoded_png(&image) {
         return NormalizedImage::Replaced {
             data,
@@ -160,6 +211,10 @@ fn decode_upright(reader: ImageReader<Cursor<&[u8]>>) -> image::ImageResult<Dyna
     Ok(image)
 }
 
+fn has_transparency(image: &DynamicImage) -> bool {
+    image.color().has_alpha() && image.to_rgba8().pixels().any(|pixel| pixel[3] < u8::MAX)
+}
+
 fn encoded_png(image: &DynamicImage) -> Option<Vec<u8>> {
     let mut encoded = Vec::new();
     image
@@ -192,6 +247,97 @@ mod tests {
             .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
             .expect("the test image encodes");
         bytes
+    }
+
+    /// A PNG whose pixels do not repeat, so that it is large, as a screenshot of a game is.
+    fn noisy_png(width: u32, height: u32, alpha: u8) -> Vec<u8> {
+        let mut state = 1_u32;
+        let image = image::RgbaImage::from_fn(width, height, |x, y| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = (state >> 28) as u8;
+            image::Rgba([(x / 16) as u8 + noise, (y / 16) as u8 + noise, noise, alpha])
+        });
+        let mut bytes = Vec::new();
+        image
+            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
+            .expect("the test image encodes");
+        bytes
+    }
+
+    fn size(bytes: &[u8]) -> (u32, u32) {
+        ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .expect("the image format is readable")
+            .into_dimensions()
+            .expect("the image size is readable")
+    }
+
+    /// *Prepare*: A large opaque PNG over the side limit.
+    /// *Do*: Shrink it with each encoding, and to a side of its own.
+    /// *Assert*: `Keep` gives a PNG and `Smallest` a smaller JPEG, both 1540 px wide; a
+    /// side above the limit does not raise it.
+    #[test]
+    fn the_smallest_encoding_turns_a_large_png_into_a_jpeg() {
+        let large = noisy_png(2000, 1000, u8::MAX);
+
+        let kept = shrink_image_bytes(&large, MAX_IMAGE_SIDE_PX, ImageEncoding::Keep);
+        let smallest = shrink_image_bytes(&large, 9999, ImageEncoding::Smallest);
+        let narrow = shrink_image_bytes(&large, 800, ImageEncoding::Smallest);
+
+        let (
+            NormalizedImage::Replaced {
+                data: png,
+                mime_type: "image/png",
+            },
+            NormalizedImage::Replaced {
+                data: jpeg,
+                mime_type: "image/jpeg",
+            },
+            NormalizedImage::Replaced { data: narrow, .. },
+        ) = (kept, smallest, narrow)
+        else {
+            panic!("the image is shrunk to a PNG and to a JPEG");
+        };
+        assert!(jpeg.len() < png.len());
+        assert_eq!(size(&png), (1540, 770));
+        assert_eq!(size(&jpeg), (1540, 770));
+        assert_eq!(size(&narrow), (800, 400));
+    }
+
+    /// *Prepare*: PNGs within the side limit: a large one, a small one, and a large one
+    /// with transparent pixels.
+    /// *Do*: Shrink each with each encoding.
+    /// *Assert*: Only `Smallest` replaces the large opaque one, at its own size.
+    #[test]
+    fn the_smallest_encoding_leaves_small_and_transparent_pngs() {
+        let large = noisy_png(1500, 1000, u8::MAX);
+        let small = png(1000, 1000);
+        let transparent = noisy_png(1500, 1000, 128);
+        assert!(large.len() > SMALL_IMAGE_BASE64_BYTES);
+
+        let shrink =
+            |bytes: &[u8], encoding| shrink_image_bytes(bytes, MAX_IMAGE_SIDE_PX, encoding);
+
+        for image in [&large, &small, &transparent] {
+            assert_eq!(
+                shrink(image, ImageEncoding::Keep),
+                NormalizedImage::Unchanged
+            );
+        }
+        assert_eq!(
+            shrink(&small, ImageEncoding::Smallest),
+            NormalizedImage::Unchanged
+        );
+        assert_eq!(
+            shrink(&transparent, ImageEncoding::Smallest),
+            NormalizedImage::Unchanged
+        );
+        let NormalizedImage::Replaced { data, mime_type } = shrink(&large, ImageEncoding::Smallest)
+        else {
+            panic!("the large opaque image is replaced");
+        };
+        assert_eq!(mime_type, "image/jpeg");
+        assert_eq!(size(&data), (1500, 1000));
     }
 
     ///

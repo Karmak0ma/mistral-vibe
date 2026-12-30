@@ -160,6 +160,8 @@ SETTING_GROUPS: tuple[tuple[str, str, frozenset[str]], ...] = (
         ADVANCED,
         "Token limits, prompts and internals",
         frozenset({
+            "tool_image_max_side",
+            "tool_image_format",
             "agent_max_output_tokens",
             "compaction_max_output_tokens",
             "compaction_reasoning_limit_tokens",
