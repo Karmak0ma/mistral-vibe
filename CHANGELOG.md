@@ -24,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Reading several large images in one step no longer locks the session with "stored JSON document is at capacity: runtime-state.json": they are shrunk before the step is saved, not after it, and saved fewer times
-- Models of a ChatGPT plan use OpenAI's prompt cache. Almost every request paid for the whole conversation again
+- Models of a ChatGPT plan, and the GPT models of a Copilot plan, name their session for OpenAI's prompt cache. Almost every request paid for the whole conversation again
+- Requests to GitHub Copilot no longer carry Vibe's own session headers
 - An edit that failed shows its error when it is unfolded. It showed nothing
 - The result of a tool that answers with text shows as that text and not as the JSON around it
 

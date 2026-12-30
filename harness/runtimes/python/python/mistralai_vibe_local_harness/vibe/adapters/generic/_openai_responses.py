@@ -41,6 +41,8 @@ from mistralai_vibe_local_harness.vibe.completion_profile import (
 
 logger = logging.getLogger(__name__)
 
+_CACHE_KEY_MAX_LENGTH = 64
+
 
 _ERROR_HTTP_STATUS = {
     "authentication_error": HTTPStatus.UNAUTHORIZED,
@@ -522,6 +524,18 @@ class _OpenAIResponsesStreamParser:
     }
 
 
+def name_session(payload: dict[str, Any], session_id: str | None) -> dict[str, str]:
+    """Name the session in the payload, and return the headers that name it too.
+
+    As pi does. Without these OpenAI sends the requests of a session to different
+    servers, and almost none finds the prompt in the cache.
+    """
+    if not session_id:
+        return {}
+    payload["prompt_cache_key"] = session_id[:_CACHE_KEY_MAX_LENGTH]
+    return {"session-id": session_id, "x-client-request-id": session_id}
+
+
 class OpenAIResponsesAdapter(APIAdapter):
     endpoint: ClassVar[str] = "/responses"
 
@@ -817,4 +831,4 @@ class OpenAIResponsesAdapter(APIAdapter):
         )
 
 
-__all__ = ["OpenAIResponsesAdapter", "OpenAIResponsesStreamError"]
+__all__ = ["OpenAIResponsesAdapter", "OpenAIResponsesStreamError", "name_session"]

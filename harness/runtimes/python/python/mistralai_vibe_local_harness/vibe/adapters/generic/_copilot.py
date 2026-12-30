@@ -30,6 +30,7 @@ from mistralai_vibe_local_harness.vibe.adapters.generic._openai_chat import (
 )
 from mistralai_vibe_local_harness.vibe.adapters.generic._openai_responses import (
     OpenAIResponsesAdapter,
+    name_session,
 )
 from mistralai_vibe_local_harness.vibe.adapters.generic._provider import ProviderView
 from mistralai_vibe_local_harness.vibe.completion_profile.known_models import (
@@ -85,11 +86,13 @@ class _CopilotAdapter(APIAdapter):
         raise NotImplementedError
 
     def sign(self, *, headers: Mapping[str, str], **_: Any) -> dict[str, str]:
-        # Here and not in ``prepare_request``: Vibe puts its own User-Agent on after
-        # that, and Copilot answers by who asks.
-        ours = {name.lower() for name in COPILOT_HEADERS}
+        # Here and not in ``prepare_request``: Vibe puts its own User-Agent and session
+        # headers on after that, and Copilot answers by who asks.
+        replaced = {"x-affinity", *(name.lower() for name in COPILOT_HEADERS)}
         kept = {
-            name: value for name, value in headers.items() if name.lower() not in ours
+            name: value
+            for name, value in headers.items()
+            if name.lower() not in replaced and not name.lower().startswith("x-vibe-")
         }
         return kept | COPILOT_HEADERS
 
@@ -126,6 +129,15 @@ class CopilotMessagesAdapter(_CopilotAdapter, AnthropicAdapter):
 
 
 class CopilotResponsesAdapter(_CopilotAdapter, OpenAIResponsesAdapter):
+    def prepare_request(self, **request: Any) -> PreparedRequest:
+        prepared = super().prepare_request(**request)
+        payload = json.loads(prepared.body)
+        session = name_session(payload, request["provider"].session_id)
+        return prepared._replace(
+            headers=prepared.headers | session,
+            body=json.dumps(payload, ensure_ascii=False).encode(),
+        )
+
     def _adjust(self, payload: dict[str, Any]) -> None:
         for item in payload["input"]:
             if item.get("role") == "system":

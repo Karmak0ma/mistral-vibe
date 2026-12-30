@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 import json
 from typing import Any
@@ -12,12 +13,16 @@ import pytest
 from mistralai_vibe_local_harness.protocol import (
     RustAssistantMessage,
     RustReasoningPart,
+    RustTextContentBlock,
     RustTokenUsage,
+    RustUserMessage,
 )
+from mistralai_vibe_local_harness.vibe import LocalModelRoute, LocalRuntimeAdapterConfig
 from mistralai_vibe_local_harness.vibe._credentials import ProviderCredentialSnapshot
 from mistralai_vibe_local_harness.vibe.adapters._tool_call_finish import (
     CompletionSource,
 )
+from mistralai_vibe_local_harness.vibe.adapters.generic import _execute
 from mistralai_vibe_local_harness.vibe.adapters.generic._copilot import (
     CopilotChatAdapter,
     CopilotMessagesAdapter,
@@ -65,7 +70,11 @@ _WORKING = [
 
 
 def _send(
-    adapter: Any, model: str, messages: Sequence[LLMMessage], thinking: str = "high"
+    adapter: Any,
+    model: str,
+    messages: Sequence[LLMMessage],
+    thinking: str = "high",
+    session_id: str | None = None,
 ) -> tuple[str, dict[str, str], dict[str, Any]]:
     request = adapter.prepare_request(
         model_name=model,
@@ -75,7 +84,7 @@ def _send(
         max_tokens=64_000,
         tool_choice=None,
         enable_streaming=True,
-        provider=_PROVIDER,
+        provider=replace(_PROVIDER, session_id=session_id),
         api_key=_TOKEN,
         thinking=thinking,
     )
@@ -128,6 +137,53 @@ def test_each_api_is_asked_at_the_address_and_by_the_name_copilot_knows(
     assert headers["copilot-vision-request"] == "true"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("api", "model"),
+    [
+        ("messages", "claude-opus-5.5"),
+        ("responses", "gpt-6.2-sol"),
+        ("chat", "gemini-4-neon"),
+    ],
+)
+async def test_no_header_names_vibe(
+    api: str, model: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: dict[str, str] = {}
+
+    class _NotSentError(Exception):
+        pass
+
+    async def capture(*, headers: dict[str, str], **_: Any) -> None:
+        sent.update(headers)
+        raise _NotSentError
+
+    monkeypatch.setattr(_execute, "_complete_once", capture)
+    with pytest.raises(_NotSentError):
+        await _execute.execute_generic_completion(
+            [RustUserMessage(content=[RustTextContentBlock(text="Hi")])],
+            [],
+            LocalRuntimeAdapterConfig(
+                provider=f"copilot-{api}",
+                backend="generic",
+                api_style=f"copilot-{api}",
+                base_url=_PROVIDER.api_base,
+                active_model=LocalModelRoute(model=model),
+                extra_headers={"User-Agent": "Mistral-Vibe"},
+                affinity_id=lambda: "affinity",
+            ),
+            ProviderCredentialSnapshot(token=_TOKEN, headers={}, revision="r"),
+            metadata={"session_id": "child", "parent_session_id": "parent"},
+        )
+
+    assert sent["User-Agent"] == "GitHubCopilotChat/0.35.0"
+    assert not [
+        name
+        for name, value in sent.items()
+        if "vibe" in f"{name} {value}".lower() or name.lower() == "x-affinity"
+    ]
+
+
 def test_claude_gets_the_thinking_of_its_kind_and_no_foreign_beta() -> None:
     _, headers, body = _send(CopilotMessagesAdapter(), "claude-opus-5.5", _ASKED)
     assert body["thinking"]["type"] == "adaptive"
@@ -149,6 +205,36 @@ def test_gpt_shows_its_thinking_and_off_sends_no_effort() -> None:
 
     _, _, body = _send(CopilotResponsesAdapter(), "gpt-6-sol", _ASKED, "off")
     assert "reasoning" not in body
+
+
+def test_only_the_responses_api_names_the_session_for_the_prompt_cache() -> None:
+    names = {"session-id", "x-client-request-id"}
+
+    _, headers, body = _send(
+        CopilotResponsesAdapter(), "gpt-6-sol", _ASKED, session_id="s" * 70
+    )
+    assert body["prompt_cache_key"] == "s" * 64
+    assert {headers[name] for name in names} == {"s" * 70}
+
+    _, headers, body = _send(CopilotResponsesAdapter(), "gpt-6-sol", _ASKED)
+    assert "prompt_cache_key" not in body
+    assert not names & headers.keys()
+
+    # pi sends Copilot none of them for the other two.
+    for adapter, model in (
+        (CopilotChatAdapter(), "gemini-4-neon"),
+        (CopilotMessagesAdapter(), "claude-opus-5.5"),
+    ):
+        _, headers, body = _send(adapter, model, _ASKED, session_id="s")
+        assert "prompt_cache_key" not in body
+        assert not names & headers.keys()
+
+
+def test_claude_marks_the_system_prompt_and_the_last_message_for_the_cache() -> None:
+    _, _, body = _send(CopilotMessagesAdapter(), "claude-opus-5.5", _WORKING)
+
+    assert body["system"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert body["messages"][-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
 
 
 def test_gemini_gets_its_sealed_thinking_back() -> None:
